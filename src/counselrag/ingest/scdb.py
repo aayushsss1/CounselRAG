@@ -27,7 +27,7 @@ class Decision:
     dissent_votes: int | None
 
 
-def _decode(raw: bytes) -> str:
+def decode(raw: bytes) -> str:
     """The modern file is UTF-8. The legacy file contains a few Windows-1252 characters."""
     try:
         return raw.decode("utf-8-sig")
@@ -38,7 +38,7 @@ def _decode(raw: bytes) -> str:
 def read_scdb(path: Path) -> list[Decision]:
     with zipfile.ZipFile(path) as archive:
         name = next(n for n in archive.namelist() if n.endswith(".csv"))
-        text = _decode(archive.read(name))
+        text = decode(archive.read(name))
     return [
         Decision(
             scdb_id=row["caseId"],
