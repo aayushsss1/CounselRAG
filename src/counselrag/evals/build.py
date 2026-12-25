@@ -191,8 +191,15 @@ def draft(data: Path, folder: Path, seen_cites: list[Path], seen_text: list[Path
 
 def compare(folder: Path) -> dict:
     """Settle the items on which both readers agree with the table, and list the others."""
-    items = [i for i in _records(folder / "items.jsonl") if i["excerpts"]]
+    every = [i for i in _records(folder / "items.jsonl") if i["excerpts"]]
+    items = [i for i in every if "repeat_of" not in i]
     first, second = (answers.read(folder / "answers" / reader) for reader in "AB")
+    twice = [
+        (reader[i["repeat_of"]], reader[i["item"]])
+        for i in every
+        for reader in (first, second)
+        if i.get("repeat_of") in reader and i["item"] in reader
+    ]
     problems, results, look_again = Counter(), Counter(), []
     pairs = []
     for item in items:
@@ -218,6 +225,7 @@ def compare(folder: Path) -> dict:
     return {
         "items": len(items),
         "agreement": answers.agreement(pairs),
+        "same answer when read again": answers.agreement(twice),
         "results": dict(sorted(results.items())),
         "problems": dict(sorted(problems.items())),
     }
@@ -522,9 +530,14 @@ def _choose_controls(raw, clean, entries, never, seed, passages, earlier=()) -> 
     }  # the decisions that would give away a case from the other part
 
     def allowed(case_id: str, control: str) -> bool:
-        """Something to read, and nothing that settles a case from the other part."""
-        found = passages.control(control, PASSAGES)
-        return bool(found) and not any(x.later_case in settles[part_of[case_id]] for x in found)
+        """Something to read, and nothing that settles a case from the other part.
+
+        Some passage must come from an opinion that cites the control. One that only names
+        it may mean another case with the same name.
+        """
+        found = {x.later_case for x in passages.control(control, PASSAGES)}
+        citing = passages.citing.get(passages.cites[control], set())
+        return bool(found & citing) and not found & settles[part_of[case_id]]
 
     keep = []
     for case_id, control in earlier:

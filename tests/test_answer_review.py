@@ -20,6 +20,7 @@ def test_the_page_escapes_text_and_marks_who_is_speaking():
     text = page([item("0001")], "v1")
     assert "<mark>overruled</mark> &lt;it&gt;" in text and "Later &amp; Co." in text
     assert "a dissent" in text
+    assert "Alpha &amp; Co. fails" in page([item("0001", "Alpha &amp; Co. fails")], "v1")
 
 
 def test_the_page_does_not_reveal_what_is_expected_or_what_readers_said():

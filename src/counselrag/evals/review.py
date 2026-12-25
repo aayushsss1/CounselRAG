@@ -120,7 +120,9 @@ def _article(item: dict) -> str:
         f'<label><input type="radio" name="{item["item"]}" value="{value}"> {text}</label>'
         for value, text in CHOICES.items()
     )
-    title = f"{html.escape(item['name'])} ({item['year']}), {html.escape(item['cite'])}"
+    title = (
+        f"{html.escape(html.unescape(item['name']))} ({item['year']}), {html.escape(item['cite'])}"
+    )
     return (
         f'<article id="{item["item"]}"><h2>{title}</h2>{passages}'
         f'<fieldset aria-label="Was {title} overruled?">{choices}</fieldset>'
@@ -154,7 +156,7 @@ def shorten(text: str, cite: str, name: str) -> str:
 
 def _passage(x: dict) -> str:
     return (
-        f'<p class="from">{html.escape(x["later_case"])} ({x["decided"][:4]}), '
+        f'<p class="from">{html.escape(html.unescape(x["later_case"]))} ({x["decided"][:4]}), '
         f"{_speaker(x['opinion'])}</p><blockquote>{_highlight(x['text'])}</blockquote>"
     )
 
@@ -169,7 +171,8 @@ def _speaker(kind: str) -> str:
 
 
 def _highlight(text: str) -> str:
-    return _KEYWORDS.sub(r"<mark>\1</mark>", html.escape(text))
+    """Some source text still has web codes such as "&amp;", which are decoded first."""
+    return _KEYWORDS.sub(r"<mark>\1</mark>", html.escape(html.unescape(text)))
 
 
 def read_answers(text: str) -> dict[str, dict]:
