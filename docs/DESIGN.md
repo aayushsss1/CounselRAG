@@ -160,7 +160,7 @@ Most cases (74%) have one combined text and nothing else. When separate opinions
 | 1875-1945 | 868 | 90.4% | 0.3% | 2.4% |
 | 1946-1969 | 1,374 | 95.9% | 0.4% | 0.5% |
 | 1970-2009 | 2,764 | 94.6% | 0.6% | 1.1% |
-| 2010 onwards | 216 | 89.4% | 0.2% | 0.0% |
+| 2010 onwards | 216 | 89.7% | 0.2% | 0.0% |
 
 As a check on the real output, the build report lists every text credited to the Court that says "I dissent". There are seven among about 27,500, and some of those are quotations.
 
