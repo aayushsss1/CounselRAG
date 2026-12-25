@@ -40,7 +40,9 @@ def clean(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\xa0", " ")
     text = re.sub(r"\xad\s*", "", text)  # soft hyphens
     text = re.sub(r"(?<=[a-z])-\n[ \t]*(?=[a-z])", "", text)  # words split across lines
-    text = re.sub(r"(?<!\S)\*\d{1,4}[A-Z]?(?!\S)[ \t]*", "", text)  # page markers such as *275
+    text = re.sub(
+        r"(?<!\S)\*\d{1,4}(?!\d)(?:[A-Z]\b)?[ \t]*", "", text
+    )  # page markers such as *275
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r" ?\n ?", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
@@ -146,15 +148,22 @@ _SEPARATE = re.compile(
 )
 _NOTES = re.compile(r"(?m)^(?:NOTES|FOOTNOTES?|Notes|Footnotes):?$")
 _FIRST_NOTE = re.compile(r"(?m)^\[1\]")
+_DISSENT_NOTE = re.compile(
+    r"(?i)\bjustices?\s+[^.\n]{2,200}?(?<!['\u2019]s )\bdissent(?:s|ed)?\b"
+    r"|\bdissenting[:,]\s+(?:mr\.\s+)?(?:chief\s+)?justices?\b"
+    r"|\bfor (?:dissenting )?opinion of [^\n]{2,200}?\b(?:ante|post)\b"
+)
+_NOTE_TAIL = 600  # more text than this after the note could be the dissent itself
 _LATE = 0.8  # a "start" this far into the text is not the start of the Court's opinion
 
 
-def _split_headings(text: str) -> list[Opinion]:
+def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
+    """Divide a text at opening lines. ``trim`` drops what comes before the Court's own."""
     text = clean(text)  # headings are easier to find without page markers in front of them
     text, notes = _take_notes(text)
     limit = int(len(text) * _LATE)
     start = _COURT_SPEAKS.search(text, 0, limit) or _COURT_SPEAKS_OTHER.search(text, 0, limit)
-    body = text[start.start() :] if start else text
+    body = text[start.start() :] if start and trim else text
     cuts = [m for m in _SEPARATE.finditer(body) if _is_heading(m)]
     ends = [m.start() for m in cuts] + [len(body)]
     parts = [Opinion(MAJORITY, "", body[: ends[0]])]
@@ -211,7 +220,9 @@ def choose_opinions(
 
     1. A slip opinion, because every page names its author. The dataset's labels are less
        reliable here: for McGirt v. Oklahoma they put a dissent inside the Court's opinion.
-    2. The dataset's separate opinions.
+    2. The dataset's separate opinions. The one labelled as the lead is still checked for
+       other opinions inside it: for Ramos v. Louisiana it holds
+       three concurrences and a dissent.
     3. One combined text, divided at the lines that open each opinion.
     """
     usable = [o for o in source if (o.get("opinion_text") or "").strip()]
@@ -222,19 +233,16 @@ def choose_opinions(
     if slip:
         opinions = _split_pages(slip["opinion_text"])
     elif any(_SOURCE_TYPES[o["type"]] in (MAJORITY, PLURALITY) for o in parts):
-        opinions = [
-            Opinion(_SOURCE_TYPES[o["type"]], o.get("author_str") or "", o["opinion_text"])
-            for o in parts
-        ]
+        opinions = _split_labelled(parts)
     else:
         whole = max(usable, key=lambda o: (o["type"] == "010combined", len(o["opinion_text"])))
         opinions = _split_headings(whole["opinion_text"])
 
+    court = [o for o in opinions if o.type in (MAJORITY, UNKNOWN)]
     if dissent_votes and not any(o.type in (DISSENT, MIXED) for o in opinions):
-        # Someone dissented, but the text does not show where, so nobody is credited.
-        opinions = [
-            replace(o, type=UNSPLIT) if o.type in (MAJORITY, UNKNOWN) else o for o in opinions
-        ]
+        if not any(_only_notes_a_dissent(o.text) for o in court):
+            # Someone dissented, but the text does not show where, so nobody is credited.
+            opinions = [replace(o, type=UNSPLIT) if o in court else o for o in opinions]
     if plurality:
         opinions = [replace(o, type=PLURALITY) if o.type == MAJORITY else o for o in opinions]
     cleaned = (replace(o, author=o.author.strip().title(), text=clean(o.text)) for o in opinions)
@@ -243,3 +251,27 @@ def choose_opinions(
 
 def _is_slip(text: str) -> bool:
     return "\f" in text and bool(re.search(r"\(Slip Opinion\)|Cite as: \d+ U\. ?S\.", text[:6000]))
+
+
+def _split_labelled(parts: list[dict]) -> list[Opinion]:
+    """Use the dataset's labels, moving any opinion found inside the lead to its own entry."""
+    labelled = [
+        Opinion(_SOURCE_TYPES[o["type"]], o.get("author_str") or "", o["opinion_text"])
+        for o in parts
+    ]
+    known = {(o.type, o.author.lower()) for o in labelled}
+    opinions = []
+    for opinion in labelled:
+        if opinion.type not in (MAJORITY, PLURALITY):
+            opinions.append(opinion)
+            continue
+        first, *others = _split_headings(opinion.text, trim=False)
+        opinions.append(replace(opinion, text=first.text))
+        opinions += [o for o in others if (o.type, o.author.lower()) not in known]
+    return opinions
+
+
+def _only_notes_a_dissent(text: str) -> bool:
+    """Whether the text ends by saying that a justice dissents, without giving the reasons."""
+    body, _ = _take_notes(clean(text))
+    return any(len(body) - m.end() <= _NOTE_TAIL for m in _DISSENT_NOTE.finditer(body))

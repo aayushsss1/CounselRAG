@@ -36,6 +36,7 @@ def test_builds_clean_tables(tmp_path):
     # The 2022 decision is after the cutoff, so it is not part of the corpus at all.
     assert (result["decisions"], result["matched"], result["with_text"]) == (1, 1, 1)
     assert result["opinions"] == {"majority": 1}
+    assert result["matched_without_court_opinion"] == []
     assert result["by_decade"][1950] == {"decisions": 1, "matched": 1, "with_text": 1}
     assert json.loads((tmp_path / "clean/report.json").read_text())["missing"] == []
 

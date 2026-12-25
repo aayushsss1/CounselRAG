@@ -34,6 +34,15 @@ def test_incomplete_citations_have_no_key(text):
         ("UNITED STATES v. SANDOVA", "United States v. Sandoval", True),
         ("ARKANSAS v. TENNESSEE", "Arkansas v. Tennessee", True),
         ("UNITED STATES v. THE COMMISSIONER", "United States v. Commissioner", True),
+        ("STATE OF WASHINGTON v. STATE OF OREGON", "Washington v. Oregon", True),
+        ("KANSAS v. COLORADO et al. DEFENDANTS", "Kansas v. Colorado", True),
+        ("RAILROAD COMPANY v. COLLECTOR", "Railroad Co. v. Collector", True),
+        ("STATE OF ALASKA v. UNITED STATES OF AMERICA", "Alaska v. United States", True),
+        ("in re PENNSYLVANIA COMPANY, PETITIONER", "In Re Pennsylvania Co.", True),
+        ("M. L. B. v. S. L. J.", "Mlb v. Slj", True),
+        ("UNITED STATES v. FLORIDA", "United States v. Louisiana", False),
+        ("UNITED STATES OF AMERICA v. ALASKA", "Boy Scouts of America v. Dale", False),
+        ("in re UNITED STATES", "United States v. Alaska", False),
         ("MCGANN v. UNITED STATES", "Jones v. United States", False),
         ("OKLAHOMA v. CASTLEBERRY", "Spencer v. South Carolina Tax Comm'n", False),
         ("ARKANSAS v. TENNESSEE", "Arkansas v. Texas", False),
@@ -66,10 +75,10 @@ def test_another_case_on_the_same_page_is_refused():
     assert found == [] and len(missing) == 1
 
 
-def test_a_wrong_citation_is_rescued_by_name_and_date():
-    other_page = row(3, cites=("347 U.S. 497",), filed=date(1954, 5, 18))
-    found, _ = match([decision()], [row(1, name="Smith v. Jones"), other_page])
-    assert (found[0].row_id, found[0].method) == (3, "name_and_date")
+def test_the_same_name_on_another_page_is_not_a_match():
+    # Oklahoma v. Texas was decided many times, sometimes twice on one day.
+    found, _ = match([decision()], [row(3, cites=("347 U.S. 497",))])
+    assert found == []
 
 
 def test_a_different_year_is_kept_but_marked():

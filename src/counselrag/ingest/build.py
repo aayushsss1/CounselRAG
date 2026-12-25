@@ -21,7 +21,9 @@ import pyarrow.parquet as pq
 from . import fetch, sources
 from .match import Match, Row, match
 from .scdb import Decision, read_scdb
-from .text import TEXT_VERSION, choose_opinions
+from .text import MAJORITY, PLURALITY, TEXT_VERSION, UNSPLIT, choose_opinions
+
+COURT_TYPES = {MAJORITY, PLURALITY, UNSPLIT}  # texts that contain the Court's own opinion
 
 OPINION_SCHEMA = pa.schema(
     [
@@ -91,8 +93,10 @@ def write_opinions(raw: Path, out: Path, wanted: dict[int, list[Decision]]) -> l
 def report(
     decisions: list[Decision], matches: list[Match], missing: list[Decision], opinions: list[dict]
 ) -> dict:
+    matched = {m.scdb_id for m in matches}
     decade = {d.scdb_id: d.decided.year // 10 * 10 for d in decisions}
     with_text = {o["scdb_id"] for o in opinions}
+    with_court = {o["scdb_id"] for o in opinions if o["type"] in COURT_TYPES}
     by_decade = defaultdict(Counter)
     for d in decisions:
         by_decade[decade[d.scdb_id]]["decisions"] += 1
@@ -119,6 +123,9 @@ def report(
         "opinions": dict(Counter(o["type"] for o in opinions).most_common()),
         "characters": dict(characters.most_common()),
         "by_decade": {k: dict(v) for k, v in sorted(by_decade.items())},
+        "matched_without_court_opinion": [
+            f"{d.scdb_id} {d.name}" for d in decisions if d.scdb_id in matched - with_court
+        ],
         "missing": [f"{d.scdb_id} {d.name} {d.us_cite or d.sct_cite}" for d in missing],
     }
 
@@ -144,7 +151,7 @@ def build(data: Path) -> dict:
     pq.write_table(pa.Table.from_pylist(cases), clean / "cases.parquet", compression="zstd")
     opinions = write_opinions(raw, clean / "opinions.parquet", dict(wanted))
 
-    result = report(decisions, matches, missing, opinions)
+    result = {"source_rows": len(rows), **report(decisions, matches, missing, opinions)}
     (clean / "report.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
 
@@ -154,9 +161,11 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--skip-download", action="store_true", help="use the files already there")
     options = parser.parse_args()
+    raw = options.data / "raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    fetch.check_scdb(raw)  # first, because the other download is long
     if not options.skip_download:
-        fetch.fetch_scdb(options.data / "raw")
-        fetch.fetch_opinions(options.data / "raw")
+        fetch.fetch_opinions(raw)
     result = build(options.data)
     print(json.dumps({k: v for k, v in result.items() if k != "missing"}, indent=2))
     print(f"Decisions with no match: {len(result['missing'])}")

@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from difflib import SequenceMatcher
 from functools import cache
 
@@ -29,7 +29,12 @@ _COMMON = set(
     "YORK NORTH SOUTH CAROLINA DAKOTA OHIO OKLAHOMA OREGON PENNSYLVANIA RHODE ISLAND TENNESSEE "
     "TEXAS UTAH VERMONT VIRGINIA WASHINGTON WEST WISCONSIN WYOMING".split()
 )
-_NEARBY = 5  # days between two sources' dates for the same decision
+# Words that say nothing about who the parties are.
+_FILLER = set(
+    "THE AND FOR ALS STATE STATES COMMONWEALTH AMERICA COMPANY CORPORATION CORP INC LTD PARTE REL "
+    "MATTER COMPLAINANT PETITIONER APPELLANT PLAINTIFF DEFENDANT DEFENDANTS CLAIMANT INTERVENER "
+    "INTERVENOR OTHERS ANOTHER".split()
+)
 
 
 @dataclass(frozen=True)
@@ -48,7 +53,7 @@ class Row:
 class Match:
     scdb_id: str
     row_id: int
-    method: str  # "only", "rules", "longest" or "name_and_date"
+    method: str  # "only", "rules" or "longest", from most to least certain
     candidates: int
     same_year: bool
 
@@ -64,18 +69,24 @@ def cite_key(citation: str) -> tuple[int, str, int] | None:
 
 @cache
 def name_words(name: str) -> tuple[frozenset[str], frozenset[str]]:
-    """The distinctive words in a case name, and all of them."""
-    words = frozenset(re.findall(r"[A-Z]{3,}", name.upper().replace("\u2019", "").replace("'", "")))
-    return words - _COMMON, words
+    """The distinctive words in a case name, and the common ones."""
+    name = re.sub(r"['\u2019]", "", name.upper())
+    name = re.sub(r"\sVS?\.\s", " / ", name)  # so that "v." is not taken for an initial
+    name = re.sub(r"\b([A-Z])\.\s*(?=[A-Z]\b)", r"\1", name)  # "M. L. B." becomes "MLB."
+    words = frozenset(re.findall(r"[A-Z]{3,}", name)) - _FILLER
+    return words - _COMMON, words & _COMMON
 
 
 def same_name(a: str, b: str) -> bool:
     """Whether two case names share a party, allowing for a misspelling."""
-    (strong_a, all_a), (strong_b, all_b) = name_words(a), name_words(b)
-    if not strong_a or not strong_b:
-        return bool(all_a) and all_a - {"THE"} == all_b - {"THE"}
+    (strong_a, weak_a), (strong_b, weak_b) = name_words(a), name_words(b)
     if strong_a & strong_b:
         return True
+    if not strong_a or not strong_b:
+        # "Washington v. Oregon" has only common words, so all of the shorter name must agree.
+        shared = weak_a & weak_b
+        equal = bool(shared) and weak_a == weak_b and strong_a == strong_b
+        return equal or (len(shared) >= 2 and shared in (weak_a, weak_b))
     return any(
         min(len(x), len(y)) >= 5 and SequenceMatcher(None, x, y).ratio() >= 0.8
         for x in strong_a
@@ -91,9 +102,7 @@ def _narrow(rows: list[Row], keep) -> list[Row]:
 def match(decisions: Iterable[Decision], rows: Iterable[Row]) -> tuple[list[Match], list[Decision]]:
     """Return the matches and the decisions that have no trustworthy one."""
     by_citation: dict[tuple, dict[int, Row]] = defaultdict(dict)
-    by_date: dict[date, list[Row]] = defaultdict(list)
     for row in rows:
-        by_date[row.filed].append(row)
         for citation in row.citations:
             if key := cite_key(citation):
                 by_citation[key][row.id] = row
@@ -105,12 +114,6 @@ def match(decisions: Iterable[Decision], rows: Iterable[Row]) -> tuple[list[Matc
             if key := cite_key(citation):
                 cited |= by_citation.get(key, {})
         named = [r for r in cited.values() if same_name(decision.name, r.name)]
-        method, candidates = "", len(cited)
-        if not named:
-            days = (decision.decided + timedelta(n) for n in range(-_NEARBY, _NEARBY + 1))
-            nearby = [r for day in days for r in by_date.get(day, [])]
-            named = [r for r in nearby if same_name(decision.name, r.name)]
-            method, candidates = "name_and_date", len(named)
         if not named:
             missing.append(decision)
             continue
@@ -120,7 +123,6 @@ def match(decisions: Iterable[Decision], rows: Iterable[Row]) -> tuple[list[Matc
 
         left = _narrow(_narrow(named, same_year), lambda r: r.cited_by > 0)
         best = max(left, key=lambda r: (r.text_length, -r.id))
-        if not method:
-            method = "only" if candidates == 1 else "rules" if len(left) == 1 else "longest"
-        matches.append(Match(decision.scdb_id, best.id, method, candidates, same_year(best)))
+        method = "only" if len(cited) == 1 else "rules" if len(left) == 1 else "longest"
+        matches.append(Match(decision.scdb_id, best.id, method, len(cited), same_year(best)))
     return matches, missing

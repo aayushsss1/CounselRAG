@@ -122,7 +122,7 @@ B leaves room for C later, because the same tools and test set can be reused.
 | Source | Use | Access and licence |
 |---|---|---|
 | [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases) | Opinions and metadata | CC0, open download. Pinned to revision `5d8d0d8457ef63b6463af9737da21d3badd924ad`. |
-| [Supreme Court Database](https://scdb.la.psu.edu/data/) (SCDB) | Build: identify real decisions, plurality status, presence of dissents. Evaluation: dispositions and the altered-precedent flag. | Treated as CC BY-NC. Fetched by script, never committed. The older file is read as cp1252, not UTF-8. |
+| [Supreme Court Database](https://scdb.la.psu.edu/data/) (SCDB) | Build: identify real decisions, plurality status, presence of dissents. Evaluation: dispositions and the altered-precedent flag. | Treated as CC BY-NC. Downloaded by hand because the site refuses scripts, checked against a known checksum, never committed. The older file is read as cp1252, not UTF-8. |
 | [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | **Starting point for the answer key only** | Rights statement to be confirmed before a derived file is published. |
 | [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | Now: the bulk citation map (533 MB), used only to match controls. Later: decisions after the cutoff. | Bulk files are open. The API needs a free token. |
 
@@ -130,11 +130,13 @@ We do not use the Caselaw Access Project website, because its `robots.txt` disal
 
 **Measured on 2026-12-24**
 - COLD Cases has 498,975 Supreme Court rows. Most are one-line orders.
-- 28,731 of 28,893 SCDB cases decided through July 2020 (99.4%) match a row by U.S. or `S. Ct.` citation. Both forms are needed: U.S. citations alone match only 48.8% for 2010 to 2019.
-- About 90% match exactly one row. Party name, date and "has citations" settle most of the rest and leave 711 cases that need a rule or a manual look.
+- 28,731 of 28,893 SCDB cases decided through July 2020 (99.4%) share a U.S. or `S. Ct.` citation with a row. Both forms are needed: U.S. citations alone match only 48.8% for 2010 to 2019.
+- A shared citation is not enough, because short decisions can start on the same page. Requiring the party names to agree as well leaves **28,693 matches (99.3%)**. The other 200 are listed as missing rather than given doubtful text.
+- 90% of the matches had a single candidate. 628 were settled only by taking the longest text, and are marked `longest`. A random 40 matches were checked by name and date, and all 40 were right.
+- Seven matched decisions have no opinion of the Court in the source, including *Ramos v. Louisiana* and *June Medical v. Russo*. The build report names them.
 - Coverage is effectively nothing after mid-2020.
 
-**Ingest.** Download one of the 32 files, keep all Supreme Court rows, delete it, move on. Keeping every row matters because seven overruled cases, including *Baker v. Nelson*, have no SCDB match by citation. Those seven, and overruling decisions listed only by docket number, are mapped by hand. One file took 17 seconds to download and 2 seconds to filter, at 2.2 GB peak memory. The whole run should take about 11 minutes, need about 1.2 GB of temporary space and keep about 0.5 GB. The full run has not been done yet.
+**Ingest.** Download one of the 32 files, keep all Supreme Court rows, delete it, move on. Keeping every row matters because seven overruled cases, including *Baker v. Nelson*, have no SCDB match by citation. Cases outside SCDB will be added by a general rule during citation extraction: a row that a matched decision cites becomes a case. That avoids picking cases by hand from the answer key. The full download took about 8 minutes and keeps 315 MB. The build takes about 35 seconds.
 
 **Cutoff.** The first release covers decisions through the October 2019 term (July 2020). Every question, answer, page and dataset card says so.
 
@@ -142,12 +144,22 @@ We do not use the Caselaw Access Project website, because its `robots.txt` disal
 
 Most cases (74%) have one combined text and nothing else. When separate opinions exist, the combined text is nearly always there too, so loading everything would count citations twice. Of the cases that had dissenting votes, 31% have only one text.
 
-1. If separate opinions exist, use them and ignore the combined text.
-2. Otherwise use the combined text with type `combined_unsplit`. Mark it when SCDB records dissenting votes.
-3. Remove the syllabus, which is not part of the opinion.
-4. Split modern combined texts at running headers such as "THOMAS, J., dissenting" where they exist.
+1. If the text is a slip opinion, divide it by the header on each page, such as "THOMAS, J., dissenting". This comes first because the dataset's own labels can be wrong: for *McGirt v. Oklahoma* they put a dissent inside the Court's opinion.
+2. Otherwise, if separate opinions exist, use them and ignore the combined text. Check the lead for other opinions inside it.
+3. Otherwise divide the combined text at the lines that open each opinion, such as "MR. JUSTICE HARLAN, dissenting." Drop the syllabus and the lawyers' arguments before the Court's opening line.
+4. If SCDB records dissenting votes but the text shows neither a dissent nor a note such as "JUSTICE PECKHAM dissents", mark the text `combined_unsplit`. Its author is unclear and it is never credited to the Court.
 5. Take plurality status from SCDB, because the dataset almost never labels it.
 6. When the type is unknown, tools say "opinion type unknown". They never guess.
+
+**How well this works.** Some decisions have both a combined text and labelled opinions. Dividing the combined text and comparing it with the labels shows where the dissent text ended up (`python -m counselrag.ingest.check_split`). The rules were adjusted on these same decisions, so this describes the dataset and is not a blind test. Text in neither of the last two columns was lost or left without a type.
+
+| Period | Decisions | Dissent text found | Credited to the Court | Marked unclear |
+|---|---|---|---|---|
+| before 1875 | 233 | 58.1% | 1.1% | 31.8% |
+| 1875-1945 | 871 | 90.6% | 0.3% | 4.5% |
+| 1946-1969 | 1,375 | 95.7% | 0.5% | 0.9% |
+| 1970-2009 | 2,764 | 94.5% | 0.6% | 1.1% |
+| 2010 onwards | 215 | 88.8% | 0.3% | 0.0% |
 
 Character offsets always refer to the cleaned text we store, which is saved with a version number.
 

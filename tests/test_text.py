@@ -17,6 +17,7 @@ def kinds(text: str, **kwargs):
     [
         ("we over-\n   rule it", "we overrule it"),
         ("the *275 court *428A held", "the court held"),
+        ("the end. *1409But then", "the end. But then"),
         ("a foot\xad\nnote", "a footnote"),
         ("see note * below", "see note * below"),
         ("1980-\n1985", "1980-\n1985"),
@@ -80,6 +81,55 @@ def test_a_hidden_dissent_is_not_credited_to_the_court():
     text = "JUSTICE WHITE delivered the opinion of the Court.\nAffirmed.\nI cannot agree.\n"
     assert kinds(text, dissent_votes=3) == [("combined_unsplit", "")]
     assert kinds(text, dissent_votes=0) == [("majority", "")]
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "MR. JUSTICE PECKHAM dissents.",
+        "Mr. Justice BALDWIN dissented.",
+        "Dissenting: MR. JUSTICE McKENNA.",
+        "MR. JUSTICE BLACK and MR. JUSTICE DOUGLAS dissent.",
+        "[For dissenting opinion of JUSTICE BRENNAN, see ante, p. 928.]",
+    ],
+)
+def test_a_dissent_without_an_opinion_leaves_the_court_text_alone(note):
+    text = f"JUSTICE WHITE delivered the opinion of the Court.\nAffirmed.\n{note}\n"
+    assert kinds(text, dissent_votes=1) == [("majority", "")]
+
+
+def test_a_dissent_note_followed_by_a_long_text_is_not_trusted():
+    text = (
+        "JUSTICE WHITE delivered the opinion of the Court.\nAffirmed.\n"
+        "MR. JUSTICE PECKHAM dissents.\n" + "I cannot agree with any of this. " * 60
+    )
+    assert kinds(text, dissent_votes=1) == [("combined_unsplit", "")]
+
+
+def test_one_text_labelled_as_the_lead_can_still_hold_several_opinions():
+    source = [
+        {
+            "type": "020lead",
+            "author_str": "Sotomayor",
+            "opinion_text": "Justice SOTOMAYOR, concurring as to all but Part IV-A.\nI agree.\n"
+            "Justice ALITO, with whom Justice KAGAN joins, dissenting.\nI do not.\n",
+        }
+    ]
+    found = [(o.type, o.author) for o in choose_opinions(source, dissent_votes=3)]
+    assert found == [("concurrence", "Sotomayor"), ("dissent", "Alito")]
+
+
+def test_a_lead_that_is_only_the_courts_opinion_keeps_its_author():
+    source = [{"type": "020lead", "author_str": "White", "opinion_text": "We affirm."}]
+    assert [(o.type, o.author) for o in choose_opinions(source, 0)] == [("majority", "White")]
+
+
+def test_nothing_is_cut_from_the_start_of_a_labelled_lead():
+    text = (
+        "Part I is mine.\nTHE CHIEF JUSTICE delivered the opinion of the Court as to Part II.\nII."
+    )
+    source = [{"type": "020lead", "author_str": "Kennedy", "opinion_text": text}]
+    assert "Part I is mine." in choose_opinions(source, 0)[0].text
 
 
 def test_plurality_comes_from_the_database():

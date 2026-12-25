@@ -98,17 +98,22 @@ def fetch_opinions(raw: Path, files: list[dict] | None = None, workers: int = 3)
         return sum(pool.map(fetch, enumerate(files)))
 
 
-def fetch_scdb(raw: Path) -> dict[str, Path]:
-    raw.mkdir(parents=True, exist_ok=True)
-    paths = {}
+def check_scdb(raw: Path) -> None:
+    """Make sure the two SCDB files are there and are the expected version.
+
+    They are downloaded by hand. The site refuses scripts, and its terms (non-commercial use)
+    are worth seeing before using the data.
+    """
+    problems = []
     for name, file in sources.SCDB_FILES.items():
-        paths[name] = raw / f"scdb_{name}.zip"
-        if not paths[name].exists():
-            try:
-                download(file["url"], paths[name], file["sha256"])
-            except (OSError, ChecksumError) as error:
-                raise RuntimeError(
-                    f"Could not get the {name} SCDB file. Download the CSV organized by Supreme "
-                    f"Court citation from {file['page']} and save it as {paths[name]}"
-                ) from error
-    return paths
+        path = raw / f"scdb_{name}.zip"
+        if not path.exists():
+            problems.append(f"Missing: {path}\n  Get it from {file['page']}")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != file["sha256"]:
+            problems.append(f"Not the expected version: {path}\n  Get it from {file['page']}")
+    if problems:
+        raise SystemExit(
+            "The Supreme Court Database has to be downloaded by hand, once. On each page, choose "
+            "the CSV organized by Supreme Court citation and save it under the name shown.\n\n"
+            + "\n".join(problems)
+        )

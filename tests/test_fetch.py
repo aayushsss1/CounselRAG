@@ -48,3 +48,22 @@ def test_wrong_bytes_are_rejected_and_removed(source, tmp_path):
     with pytest.raises(fetch.ChecksumError):
         fetch.fetch_opinions(raw, [source | {"sha256": "0" * 64}])
     assert list(raw.iterdir()) == []
+
+
+def test_missing_case_lists_are_explained_together(tmp_path):
+    with pytest.raises(SystemExit) as stop:
+        fetch.check_scdb(tmp_path)
+    message = str(stop.value)
+    assert "scdb_modern.zip" in message and "scdb_legacy.zip" in message
+    assert "https://scdb.la.psu.edu/data/" in message
+
+
+def test_another_version_of_the_case_list_is_refused(tmp_path, monkeypatch):
+    good = b"the expected bytes"
+    file = {"page": "https://example.org", "sha256": hashlib.sha256(good).hexdigest()}
+    monkeypatch.setattr(fetch.sources, "SCDB_FILES", {"modern": file})
+    (tmp_path / "scdb_modern.zip").write_bytes(good)
+    fetch.check_scdb(tmp_path)
+    (tmp_path / "scdb_modern.zip").write_bytes(b"a newer release")
+    with pytest.raises(SystemExit, match="Not the expected version"):
+        fetch.check_scdb(tmp_path)
