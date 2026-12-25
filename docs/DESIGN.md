@@ -265,10 +265,13 @@ The model returns a fixed structure: status, the overruling case and year where 
 
 | Question type | Items | Where the answer comes from | Why it is independent of the graph |
 |---|---|---|---|
-| **Overruling: status, by which case, what year** (H1) | About 380: 190 overruled, 190 controls | Corrected answer key | Benchmark graph links come only from opinion text |
-| Status as of an earlier date | About 100, analysed separately | Answer key dates | As above. These reuse H1 cases, so they never count as extra H1 items |
-| Single fact: how the Court disposed of the case | About 100, generated locally by script because SCDB's terms are non-commercial | SCDB disposition | Disposition is not loaded into the graph |
-| False premise and unanswerable | About 100 | Written so that the correct answer is known by construction | No edge holds the answer |
+| **Overruling: status, by which case, what year** (H1) | About 370: 185 overruled, 180 controls | Corrected answer key | Benchmark graph links come only from opinion text |
+| Status as of an earlier date | 100, analysed separately. Half ask about a date before the overruling | Answer key dates | As above. These reuse H1 cases, so they never count as extra H1 items |
+| Single fact: how the Court disposed of the case | 100, spread evenly over four outcomes and generated locally by script, because SCDB's terms are non-commercial | SCDB disposition | Disposition is not loaded into the graph |
+| False premise | 100. Half ask which decision overruled a control. Half credit an overruling to the wrong decision | Answer key | The question contradicts the graph |
+| Unanswerable | 100. Half name a case that does not exist. Half ask about a date after the collection ends | Known from how the question was made | No edge holds the answer |
+
+There are 40 development questions of each extra type. `python -m counselrag.evals.questions` writes all of them from templates once the key is sealed, and publishes fingerprints of the test files. It also draws the 1,000 random decisions for checkpoint 1, leaving out every test case and every decision that settles one.
 
 We dropped counting questions, because the graph's own totals would be the answer. Chains of overrulings are too rare to test (five or six cases), so they become worked examples.
 
@@ -368,7 +371,7 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 
 | | Question | Measured on | Continue if | Otherwise |
 |---|---|---|---|---|
-| **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of other opinions, which the sealing script draws from outside the test groups. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
+| **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of 1,000 other decisions, drawn from outside the test groups when the questions are written. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
 | **2** | Is the frontier run affordable? | A 20-question pilot | The projected total fits the budget and the owner approves it | Shrink the frontier subset or drop conditions |
 | **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
 

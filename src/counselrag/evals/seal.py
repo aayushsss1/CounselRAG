@@ -10,6 +10,9 @@ from pathlib import Path
 from . import key
 from .answers import SAYS_OVERRULED
 
+# How to refer to a decision: recent ones are not in the U.S. Reports yet. For DuckDB.
+CITE = "coalesce(nullif(k.us_cite, ''), nullif(k.sct_cite, ''), 'No. ' || k.docket)"
+
 
 def final_labels(
     items: list[dict], status: dict[str, str], owner: dict[str, dict]

@@ -465,7 +465,7 @@ def seal_key(args) -> dict:
     about = {
         case_id: {"cite": cite or "", "name": name, "year": when.year}
         for case_id, cite, name, when in duckdb.sql(f"""
-            select k.scdb_id, k.us_cite, r.case_name, k.decided
+            select k.scdb_id, {seal.CITE}, r.case_name, k.decided
             from '{clean}/cases.parquet' k join '{raw}/scotus_*.parquet' r on r.id = k.row_id
         """).fetchall()
     }
@@ -500,7 +500,7 @@ def _seed(folder: Path) -> int:
 
 
 def _features(raw: Path, clean: Path) -> dict[str, controls.Features]:
-    areas = controls.read_issue_areas(raw.glob("*.zip"))
+    areas = controls.read_column(raw.glob("*.zip"), "issueArea")
     found = duckdb.sql(f"""
         select k.scdb_id, k.decided, k.us_cite, coalesce(k.dissent_votes, 0),
                count(o.opinion_id), coalesce(sum(length(o.text)), 0)
