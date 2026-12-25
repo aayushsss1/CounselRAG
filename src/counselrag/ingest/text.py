@@ -8,8 +8,9 @@ and says "unknown" where it does not.
 
 import re
 from dataclasses import dataclass, field, replace
+from html import unescape
 
-TEXT_VERSION = 1  # change this whenever the cleaned text changes, because offsets depend on it
+TEXT_VERSION = 2  # change this whenever the cleaned text changes, because offsets depend on it
 
 MAJORITY = "majority"
 PLURALITY = "plurality"
@@ -33,6 +34,11 @@ class Opinion:
     type: str
     author: str
     text: str
+
+
+def decode(text: str) -> str:
+    """Turn web codes such as "&amp;" into characters. "&c." and "AT&T" stay as they are."""
+    return re.sub(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z]+\d*);", lambda m: unescape(m[0]), text)
 
 
 def clean(text: str) -> str:
@@ -400,7 +406,8 @@ def choose_opinions(
        labelled as the lead of Ramos v. Louisiana holds three concurrences and a dissent.
     3. One combined text, divided at the lines that open each opinion.
     """
-    usable = [o for o in source if (o.get("opinion_text") or "").strip()]
+    source = [{**o, "opinion_text": decode(o.get("opinion_text") or "")} for o in source]
+    usable = [o for o in source if o["opinion_text"].strip()]
     if not usable:
         return []
     parts = [o for o in usable if o["type"] in _SOURCE_TYPES]

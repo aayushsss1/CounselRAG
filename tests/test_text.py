@@ -1,6 +1,6 @@
 import pytest
 
-from counselrag.ingest.text import choose_opinions, clean
+from counselrag.ingest.text import choose_opinions, clean, decode
 
 
 def split(text: str, **kwargs):
@@ -495,3 +495,20 @@ def test_separate_opinions_are_not_counted_twice():
 
 def test_nothing_usable_gives_nothing():
     assert choose_opinions([{"type": "020lead", "opinion_text": "  "}]) == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Alpha &amp; Co.", "Alpha & Co."),
+        ("&sect; 2, &#167; 3, &#xA7; 4", "§ 2, § 3, § 4"),
+        ("wares, &c.; AT&T; R&D &copy 1999", "wares, &c.; AT&T; R&D &copy 1999"),
+    ],
+)
+def test_web_codes_become_characters_and_real_ampersands_stay(raw, expected):
+    assert decode(raw) == expected
+
+
+def test_opinions_are_decoded():
+    [opinion] = choose_opinions([{"type": "010combined", "opinion_text": "Alpha &amp; Co. lose."}])
+    assert opinion.text == "Alpha & Co. lose."
