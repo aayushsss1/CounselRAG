@@ -55,3 +55,14 @@ def test_the_passage_a_reader_relied_on_comes_first_with_its_quote_marked():
     assert (
         text.index("<mark>now") < text.index("More passages (1)") < text.index("overruled</mark>")
     )
+
+
+def test_long_passages_are_shortened_around_the_quotation_and_kept_in_full_below():
+    chosen = item(
+        "0001", "start " + "filler " * 600 + "the deciding words " + "filler " * 600 + "end"
+    )
+    chosen["relied_on"] = {"passage": "A", "quote": "the deciding words"}
+    text = page([chosen], "v1")
+    shown, folded = text.split("<details>")
+    assert "<mark>the deciding words</mark>" in shown
+    assert "start filler" not in shown and "start filler" in folded

@@ -17,6 +17,7 @@ CHOICES = {
     "not_overruled": "No",
     "cannot_tell": "Can't tell from this",
 }
+LONG = 1500  # characters; longer passages are shortened to the part around the quotation
 _KEYWORDS = re.compile(r"(?i)\b(overrul\w*|overturn\w*|disapprov\w*|repudiat\w*|no longer)\b")
 
 _PAGE = """<!doctype html>
@@ -100,7 +101,11 @@ def _article(item: dict) -> str:
     index = ascii_uppercase.index(letter[0]) if letter[0] in ascii_uppercase else 0
     first = item["excerpts"][min(index, len(item["excerpts"]) - 1)]
     others = [x for x in item["excerpts"] if x is not first]
-    passages = _passage(first, item.get("relied_on", {}).get("quote", ""))
+    quote = item.get("relied_on", {}).get("quote", "")
+    short = _around(first["text"], quote)
+    passages = _passage({**first, "text": short}, quote)
+    if short != first["text"]:
+        others.insert(0, first)  # the whole passage, for anyone who wants the context
     if others:
         passages += f"<details><summary>More passages ({len(others)})</summary>"
         passages += "".join(_passage(x) for x in others) + "</details>"
@@ -115,6 +120,25 @@ def _article(item: dict) -> str:
         f'<textarea rows="1" aria-label="Note (optional)" placeholder="Note (optional)"></textarea>'
         "</article>"
     )
+
+
+def _find(quote: str, text: str) -> re.Match | None:
+    words = [re.escape(word) for word in quote.split()]
+    return re.search(r"\s+".join(words), text) if words else None
+
+
+def _around(text: str, quote: str) -> str:
+    """The part of a long passage around the words a reader quoted."""
+    found = _find(quote, text)
+    if len(text) <= LONG or not found:
+        return text
+    start, end = max(0, found.start() - LONG // 2), min(len(text), found.end() + LONG // 2)
+    before, after = ("… " if start else ""), (" …" if end < len(text) else "")
+    while start and not text[start - 1].isspace():
+        start += 1
+    while end < len(text) and not text[end].isspace():
+        end -= 1
+    return before + text[start:end].strip() + after
 
 
 def _passage(x: dict, quote: str = "") -> str:
@@ -135,9 +159,7 @@ def _speaker(kind: str) -> str:
 
 def _highlight(text: str, quote: str = "") -> str:
     """Mark the words a reader quoted, or any overruling language if the quote is not here."""
-    words = [re.escape(word) for word in quote.split()]
-    found = re.search(r"\s+".join(words), text) if words else None
-    if found:
+    if found := _find(quote, text):
         before, after = text[: found.start()], text[found.end() :]
         return f"{html.escape(before)}<mark>{html.escape(found.group())}</mark>{html.escape(after)}"
     return _KEYWORDS.sub(r"<mark>\1</mark>", html.escape(text))
