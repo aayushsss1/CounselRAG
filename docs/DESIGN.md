@@ -289,6 +289,13 @@ So we publish a corrected key in which every change has a quotation and a reason
 
 **No lawyer has checked the labels.** None is available for this release, and the dataset card and every result say so. The substitute is weaker but open to inspection. Two readers judge each passage separately, following [written instructions](READING.md), without being told which cases are supposed to be overruled. A program checks that every quotation is really in the passage. Items they do not settle get a third reading with more passages. The owner decides what is still open and spot-checks about 50 more. The three readers are AI agents (Claude models), and Claude is also a system under test. We disclose that, and publish the quotations so anyone can check them. Review by legally trained readers is the first planned improvement.
 
+**What the readings showed** (measured 2026-12-25, before the owner's review):
+
+- The first two readers agreed on 88.9% of 450 items about whether a case was overruled (Cohen's kappa 0.79).
+- 247 of the 276 listed cases were confirmed from a passage by at least two readers. 28 items went to the owner, including 27 cases that nothing else settles. Two cases have no usable passage at all and are left out.
+- 14 controls were dropped and replaced. For 11 of them, both readers independently saw that the Court had overruled or abandoned the case, although the table does not list it. The table is therefore incomplete, and a "never overruled" label taken from it without reading would often be wrong.
+- The 269 controls match their overruled cases closely: 256 share the issue area, and the median number of earlier citations is 9 on both sides. 136 of them have overruling language near a later citation.
+
 ### Splits and sealing
 
 - Splits are by *group*: all cases linked through a shared overruling decision stay together, and so do a case and its overruler when the overruler was itself overruled later. The 276 cases form 218 groups.
@@ -349,7 +356,7 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 
 | | Question | Measured on | Continue if | Otherwise |
 |---|---|---|---|---|
-| **1** | Can overruling links be extracted from text? | About 85 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of other opinions, which the sealing script draws from outside the test groups. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
+| **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of other opinions, which the sealing script draws from outside the test groups. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
 | **2** | Is the frontier run affordable? | A 20-question pilot | The projected total fits the budget and the owner approves it | Shrink the frontier subset or drop conditions |
 | **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
 
