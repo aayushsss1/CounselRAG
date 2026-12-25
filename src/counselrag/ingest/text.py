@@ -36,9 +36,29 @@ class Opinion:
     text: str
 
 
+# Characters that the source stored in the wrong encoding, so they print as nothing. What each
+# one stands for was checked in context: "\x9e" is a section sign in all seven opinions with it.
+_BROKEN = {
+    "\u0e42\x80\x94": "—",
+    "\x97": "—",
+    "\x86": "†",
+    "\x87": "‡",
+    "\x9c": "œ",
+    "\x95": "•",
+    "\x9e": "§",
+    "&emdash;": "—",
+}
+
+
 def decode(text: str) -> str:
-    """Turn web codes such as "&amp;" into characters. "&c." and "AT&T" stay as they are."""
-    return re.sub(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z]+\d*);", lambda m: unescape(m[0]), text)
+    """Turn web codes such as "&amp;" and broken characters into the ones that were meant.
+
+    Real ampersands, as in "&c." and "AT&T", stay as they are.
+    """
+    text = re.sub(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z]+\d*);", lambda m: unescape(m[0]), text)
+    for broken, meant in _BROKEN.items():
+        text = text.replace(broken, meant)
+    return text
 
 
 def clean(text: str) -> str:

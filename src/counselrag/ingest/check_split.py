@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-from .text import DISSENT, MAJORITY, MIXED, PLURALITY, UNSPLIT, choose_opinions, clean
+from .text import DISSENT, MAJORITY, MIXED, PLURALITY, UNSPLIT, choose_opinions, clean, decode
 
 ERAS = ((1875, "before 1875"), (1946, "1875-1945"), (1970, "1946-1969"), (2010, "1970-2009"))
 _MIN_DISSENT = 600  # characters; shorter ones are notes, not opinions
@@ -51,7 +51,7 @@ def _score_file(job: tuple[Path, Path]) -> dict[str, Counter]:
     for year, votes, source in found:
         labelled = defaultdict(str)
         for opinion in source:
-            labelled[opinion["type"]] += " " + (opinion["opinion_text"] or "")
+            labelled[opinion["type"]] += " " + decode(opinion["opinion_text"] or "")
         dissent = labelled["040dissent"] + labelled["035concurrenceinpart"]
         if not (labelled["010combined"] and labelled["020lead"] and len(dissent) > _MIN_DISSENT):
             continue

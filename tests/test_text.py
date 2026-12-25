@@ -502,6 +502,8 @@ def test_nothing_usable_gives_nothing():
     [
         ("Alpha &amp; Co.", "Alpha & Co."),
         ("&sect; 2, &#167; 3, &#xA7; 4", "§ 2, § 3, § 4"),
+        ("the rule\x97and \u0e42\x80\x94 the C\x9cur", "the rule—and — the Cœur"),
+        ("Note.\x86 See \x9e 2 &amp;emdash; now", "Note.† See § 2 — now"),
         ("wares, &c.; AT&T; R&D &copy 1999", "wares, &c.; AT&T; R&D &copy 1999"),
     ],
 )
