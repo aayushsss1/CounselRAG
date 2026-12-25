@@ -30,7 +30,10 @@ def source(tmp_path):
 def test_keeps_only_the_court_and_cleans_up(source, tmp_path):
     raw = tmp_path / "raw"
     assert fetch.fetch_opinions(raw, [source, source]) == 6
-    assert sorted(p.name for p in raw.iterdir()) == ["scotus_00.parquet", "scotus_01.parquet"]
+    assert sorted(p.name for p in raw.glob("*parquet*")) == [
+        "scotus_00.parquet",
+        "scotus_01.parquet",
+    ]
     columns = duckdb.sql(f"select * from '{raw}/scotus_00.parquet'").columns
     assert "opinions" in columns
     assert "summary" not in columns
@@ -47,7 +50,21 @@ def test_wrong_bytes_are_rejected_and_removed(source, tmp_path):
     raw = tmp_path / "raw"
     with pytest.raises(fetch.ChecksumError):
         fetch.fetch_opinions(raw, [source | {"sha256": "0" * 64}])
-    assert list(raw.iterdir()) == []
+    assert list(raw.glob("*parquet*")) == []
+
+
+def test_two_versions_of_the_opinions_are_never_mixed(tmp_path):
+    fetch.check_revision(tmp_path)
+    fetch.check_revision(tmp_path)  # the same version is fine
+    (tmp_path / "opinions_revision.txt").write_text("another")
+    with pytest.raises(SystemExit, match="another version"):
+        fetch.check_revision(tmp_path)
+
+
+def test_opinions_of_unknown_version_are_refused(tmp_path):
+    (tmp_path / "scotus_00.parquet").touch()
+    with pytest.raises(SystemExit, match="unknown version"):
+        fetch.check_revision(tmp_path)
 
 
 def test_missing_case_lists_are_explained_together(tmp_path):

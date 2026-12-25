@@ -6,6 +6,9 @@ Some decisions come both as one combined text and as separately labelled opinion
 the combined text, then uses the labels to see where the words of each dissent ended up. The
 worst outcome is a dissent credited to the Court. The rules in ``text.py`` were adjusted while
 looking at these same decisions, so the result describes this dataset and is not a blind test.
+
+The build itself uses the labels for most of these decisions. So this measures the rules for
+combined texts and slip opinions, not every opinion in the output.
 """
 
 import argparse

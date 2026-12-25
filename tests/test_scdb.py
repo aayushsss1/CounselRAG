@@ -17,8 +17,9 @@ ROW = {
     "docket": "1",
     "decisionType": "1",
     "minVotes": "0",
-    "precedentAlteration": "1",
-    "caseDisposition": "3",
+    "precedentAlteration": "SECRET",
+    "caseDisposition": "SECRET",
+    "partyWinning": "SECRET",
 }
 
 
@@ -48,7 +49,8 @@ def test_plurality_and_missing_votes(tmp_path):
     assert (found.plurality, found.dissent_votes) == (True, None)
 
 
-def test_benchmark_answers_are_never_loaded():
+def test_benchmark_answers_are_never_loaded(tmp_path):
+    assert "SECRET" not in repr(read_scdb(write(tmp_path / "x.zip", "utf-8")))
     fields = " ".join(f.name for f in dataclasses.fields(Decision)).lower()
     for answer in ("alteration", "precedent", "disposition", "winning"):
         assert answer not in fields

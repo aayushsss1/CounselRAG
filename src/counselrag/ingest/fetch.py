@@ -74,6 +74,7 @@ def list_opinion_files() -> list[dict]:
 def fetch_opinions(raw: Path, files: list[dict] | None = None, workers: int = 3) -> int:
     """Fetch every opinion file and return the total number of rows kept."""
     raw.mkdir(parents=True, exist_ok=True)
+    check_revision(raw)
     files = list_opinion_files() if files is None else files
     one_filter_at_a_time = threading.Lock()  # each filter can use a few GB of memory
 
@@ -96,6 +97,16 @@ def fetch_opinions(raw: Path, files: list[dict] | None = None, workers: int = 3)
 
     with ThreadPoolExecutor(workers) as pool:
         return sum(pool.map(fetch, enumerate(files)))
+
+
+def check_revision(raw: Path) -> None:
+    """Refuse to mix files from two versions of the opinions dataset."""
+    note = raw / "opinions_revision.txt"
+    if note.exists() and note.read_text().strip() != sources.COLD_REVISION:
+        raise SystemExit(f"{raw} holds another version of the opinions. Move it away first.")
+    if not note.exists() and any(raw.glob("scotus_*.parquet")):
+        raise SystemExit(f"{raw} holds opinions of an unknown version. Move them away first.")
+    note.write_text(sources.COLD_REVISION + "\n")
 
 
 def check_scdb(raw: Path) -> None:

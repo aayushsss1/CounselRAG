@@ -7,7 +7,7 @@ and says "unknown" where it does not.
 """
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 TEXT_VERSION = 1  # change this whenever the cleaned text changes, because offsets depend on it
 
@@ -39,13 +39,34 @@ def clean(text: str) -> str:
     """Remove print artefacts that would break searching, and nothing else."""
     text = text.replace("\r\n", "\n").replace("\xa0", " ")
     text = re.sub(r"\xad\s*", "", text)  # soft hyphens
+    text = re.sub(r"\b(well|self|quasi|cross)-\n[ \t]*(?=[a-z])", r"\1-", text)
     text = re.sub(r"(?<=[a-z])-\n[ \t]*(?=[a-z])", "", text)  # words split across lines
-    text = re.sub(
-        r"(?<!\S)\*\d{1,4}(?!\d)(?:[A-Z]\b)?[ \t]*", "", text
-    )  # page markers such as *275
+    text = _drop_page_marks(text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r" ?\n ?", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def _drop_page_marks(text: str) -> str:
+    """Remove page markers such as *275.
+
+    A marker is sometimes stuck to the number after it: "see *14415 U.S.C." is page 144 followed
+    by "15 U.S.C.". Pages count up by one, so the markers around it show where to cut.
+    """
+    pattern = re.compile(r"(?<![^\s(\[\-])\*(?P<digits>\d{1,8})(?:[A-Z]\b)?(?P<after>[ \t]*)")
+    known = {int(m["digits"]) for m in pattern.finditer(text) if len(m["digits"]) <= 4}
+
+    def drop(found: re.Match) -> str:
+        digits = found["digits"]
+        for size in range(1, len(digits)):
+            page = int(digits[:size])
+            stuck = len(digits) > 4 or int(digits) - page > 50
+            if stuck and digits[size] != "0" and known & {page - 1, page + 1} - {int(digits)}:
+                known.add(page)
+                return digits[size:] + found["after"]
+        return "" if len(digits) <= 4 else found.group()
+
+    return pattern.sub(drop, text)
 
 
 def _role(words: str) -> str:
@@ -57,94 +78,155 @@ def _role(words: str) -> str:
 
 # --- Slip opinions, about 2010 onwards: every page names the opinion it belongs to -------------
 
+_NAMES = r"[A-Z][\w’'\-]*(?:(?:,? and |, | )[A-Z][\w’'\-]*)*"
 _PAGE_HEADER = re.compile(
     r"^(?:(?P<syllabus>Syllabus)|(?P<court>Opinion of the Court)|(?P<curiam>Per Curiam)"
-    r"|Opinion of (?P<writer>[^\W\d_][\w’'\- ]*?), (?:C\. ?)?J\."
-    r"|(?P<name>[A-Z][\w’'\-]*(?: [A-Z][\w’'\-]*)?), (?:C\. ?)?J\., "
-    r"(?P<role>(?:concurring|dissenting)\b.*))$"
+    rf"|Opinion of (?P<writer>{_NAMES}) ?, (?:C\. ?)?JJ?\.,?"
+    rf"|(?P<name>{_NAMES}) ?, (?:C\. ?)?JJ?\., (?P<role>(?:concurring|dissenting)\b.*))$"
 )
 _RUNNING_TITLE = re.compile(
     r"^(?:\d+\s+.*[A-Z]{3,}.*|(?:\d+\s+)?Cite as: .*|.*\(Slip Opinion\).*)$"
 )
+_CAPTION = "SUPREME COURT OF THE UNITED STATES"  # printed at the top of every new opinion
+_OPENING = re.compile(
+    r"(?P<curiam>PER CURIAM\.)"
+    r"|(?P<who>(?:CHIEF )?JUSTICE [A-Z][^.]{0,500}?)\b(?P<act>delivered the opinion of the Court"
+    r"|announced the judgment|concurring|dissenting|respecting)\b(?P<rest>[^.]{0,250})"
+)
+_SYLLABUS = "syllabus"
+
+
+@dataclass
+class _Section:
+    type: str
+    author: str
+    pages: list[str] = field(default_factory=list)
 
 
 def _split_pages(text: str) -> list[Opinion]:
-    groups: list[tuple[str, str, list[str]]] = []
-    for page in text.split("\f"):
-        lines = page.split("\n")
-        header, body_from, seen = None, 0, 0
-        for number, line in enumerate(lines):
-            line = re.sub(r"\s+", " ", line).strip()
-            if not line:
-                continue
-            seen += 1
-            if header := _PAGE_HEADER.match(line):
-                body_from = number + 1
-                break
-            if seen == 1 and _RUNNING_TITLE.match(line):
-                body_from = number + 1
-            if seen >= 4:
-                break
-        if header is None:
-            kind, author = groups[-1][:2] if groups else (UNKNOWN, "")
-        elif header["syllabus"]:
-            kind, author = "syllabus", ""
-        elif header["court"]:
-            kind, author = MAJORITY, ""
-        elif header["curiam"]:
-            kind, author = MAJORITY, "Per Curiam"
-        elif header["writer"]:
-            kind, author = "opinion_of", header["writer"]
-        else:
-            kind, author = _role(header["role"]), header["name"]
-        body = "\n".join(lines[body_from:])
-        if groups and groups[-1][:2] == (kind, author):
-            groups[-1][2].append(body)
-        else:
-            groups.append((kind, author, [body]))
+    """Follow the page headers. The first page of each opinion also says who wrote it and how.
 
-    roles = {author: kind for kind, author, _ in groups if kind in (CONCURRENCE, DISSENT, MIXED)}
-    court_text = " ".join(body for kind, _, bodies in groups if kind == MAJORITY for body in bodies)
-    merged: dict[tuple[str, str], list[str]] = {}
-    for kind, author, bodies in groups:
-        if kind == "syllabus":
-            continue
-        if kind == "opinion_of":
-            kind = roles.get(author) or _role_of_writer(author, bodies[0], court_text)
-        merged.setdefault((kind, author), []).extend(bodies)
-    return [Opinion(k, a, "\n".join(b)) for (k, a), b in merged.items()]
-
-
-def _role_of_writer(author: str, first_page: str, court_text: str) -> str:
-    """Pages headed "Opinion of X" do not say what kind of opinion it is, but its opening does.
-
-    It can be the part of the lead opinion that lacked a majority, or a separate opinion.
+    Some headers are unreadable because two were printed on top of each other. Those pages
+    belong to the opinion that was already open.
     """
-    name = rf"JUSTICE\s+{re.escape(author)}"
-    if opening := re.search(
-        rf"(?i){name},[^.]{{0,300}}?\b(?:concurring|dissenting)\b[^.]*\.", first_page
-    ):
-        return _role(opening.group())
-    if re.search(rf"(?i){name}\s+(?:announced|delivered)\s+the", court_text + first_page):
-        return PLURALITY
-    return UNKNOWN
+    sections: list[_Section] = []
+    roles: dict[str, str] = {}  # what each justice's separate opinion turned out to be
+    leader = ""
+    for page in text.split("\f"):
+        header, top, body = _read_header(page)
+        opening = _read_opening(page)
+        current = sections[-1] if sections else _Section(_SYLLABUS, "")
+        writer = header["writer"] or header["name"] if header else None
+        if (header and header["syllabus"]) or opening == _SYLLABUS:
+            kind, author = _SYLLABUS, ""
+        elif opening and opening["curiam"]:
+            kind, author = MAJORITY, "Per Curiam"
+        elif opening and opening["act"].startswith(("delivered", "announced")):
+            author = leader = writer or _justice(opening["who"])
+            alone = header["writer"] if header else opening["act"].startswith("announced")
+            kind = PLURALITY if alone else MAJORITY
+        elif opening:
+            author = writer or _justice(opening["who"])
+            kind = roles[author] = (
+                UNKNOWN
+                if opening["act"] == "respecting"
+                else _role(opening["act"] + opening["rest"])
+            )
+        elif header and header["court"]:
+            kind, author = MAJORITY, leader
+        elif header and header["curiam"]:
+            kind, author = MAJORITY, "Per Curiam"
+        elif header and header["writer"]:
+            kind, author = roles.get(writer, PLURALITY if writer == leader else UNKNOWN), writer
+        elif header:
+            kind, author = roles.get(writer, _role(header["role"])), writer
+        elif _CAPTION in page:
+            kind, author = UNKNOWN, ""
+        elif current.type in (MAJORITY, PLURALITY) and _is_overprinted(top):
+            kind, author = PLURALITY, leader
+        elif current.type == _SYLLABUS and sections:
+            kind, author = UNKNOWN, ""
+        else:
+            kind, author = current.type, current.author
+        if (kind, author) != (current.type, current.author) or not sections:
+            sections.append(_Section(kind, author))
+        sections[-1].pages.append(body)
+
+    merged: dict[tuple[str, str], list[str]] = {}
+    for section in sections:
+        if section.type != _SYLLABUS:
+            merged.setdefault((section.type, section.author), []).extend(section.pages)
+    return [Opinion(kind, author, "\n".join(pages)) for (kind, author), pages in merged.items()]
+
+
+def _read_header(page: str) -> tuple[re.Match | None, str, str]:
+    """Return the header, the text it was looked for in, and the page without its top lines."""
+    lines = page.split("\n")
+    body_from, top = 0, []
+    for number, line in enumerate(lines):
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line:
+            continue
+        if header := _PAGE_HEADER.match(line):
+            return header, "", "\n".join(lines[number + 1 :])
+        if not top and _RUNNING_TITLE.match(line):
+            body_from = number + 1
+        top.append(line)
+        if len(top) >= 4:
+            break
+    return None, " ".join(top), "\n".join(lines[body_from:])
+
+
+def _read_opening(page: str) -> re.Match | str | None:
+    """On the first page of an opinion, find the sentence that says who wrote it."""
+    if _CAPTION not in page:
+        return None
+    after = re.sub(r"\s+", " ", clean(page.split(_CAPTION, 1)[1]))
+    if after.lstrip(" _").startswith("Syllabus"):
+        return _SYLLABUS
+    return _OPENING.search(after)
+
+
+def _is_overprinted(top: str) -> bool:
+    """Whether "Opinion of X" was printed over "Opinion of the Court".
+
+    That marks a part of the lead opinion that did not have a majority.
+    """
+    return "Opinion" in top and "Court" in top and "ppendix" not in top
+
+
+def _justice(words: str) -> str:
+    found = re.search(r"JUSTICE ([A-Z][A-Z’'\-]+)", words)
+    return found[1] if found else ""
 
 
 # --- Older texts: each opinion opens with a line naming the justice ----------------------------
 
-_JUSTICE = r"(?:mr\.\s+|mrs\.\s+|the\s+)?(?:chief\s+)?justice"
+# "Mr." is sometimes printed without its full stop, or misread as "Me." or "Mb."
+_JUSTICE = r"(?:(?:m[a-z]{1,2}[.,]?|the)\s+)?(?:chief\s+)?justice"
+_NAME = r"(?P<name>[^\W\d_][\w’'\-]+)"
+_FOR_THE_COURT = r"\b(?:delivered|announced)\s+the\s+(?:following\s+)?(?:opinion|judgment)"
 _COURT_SPEAKS = re.compile(
-    rf"(?im)^\W*{_JUSTICE}\s+[^\n]{{2,160}}?\b(?:delivered|announced)\s+the\s+"
-    r"(?:following\s+)?(?:opinion|judgment)"
+    rf"(?im)^\W*{_JUSTICE}\b[^\n]{{0,160}}?\n?[^\n]{{0,60}}?{_FOR_THE_COURT}"
 )
 _COURT_SPEAKS_OTHER = re.compile(
     r"(?m)^\W*(?:PER CURIAM\b|(?i:by the court)\b"
     r"|[A-Z][A-Za-z’'\-]+, (?:C(?:h|hief)?\. ?)?J(?:ustice)?\.?,?[^\n]{0,80}?delivered the opinion"
     r"|[A-Z][A-Z’'\-]+, (?:C\. ?)?J\.\s*$)"
 )
+# "JUSTICE STEVENS, with whom JUSTICE GINSBURG joins, dissenting." It can run over a few lines.
 _SEPARATE = re.compile(
-    rf"(?im)^\W*{_JUSTICE}\s+(?P<name>[^\W\d_][\w’'\-]+)\b(?P<rest>[^\n]{{0,240}}?"
-    r"\b(?:dissenting|concurring)\b[^\n]{0,90})$"
+    rf"(?im)^\W*{_JUSTICE}\s+{_NAME}\b(?P<rest>[^\n]{{0,240}}?\b(?:dissenting|concurring|assenting)\b"
+    r"[^\n]{0,90}|,?\s*(?:with\s+whom|joined\s+by|dissenting|concurring)\b"
+    r"(?:[^\n]{0,160}\n){0,3}?[^\n]{0,160}?\b(?:dissenting|concurring|assenting)\b[^\n]{0,90})$"
+)
+_OPINION_OF = re.compile(
+    rf"(?im)^\W*(?:separate\s+)?opinion\s+of\s+{_JUSTICE}\s+{_NAME}\b"
+    r"(?P<rest>[^\n]{0,240}(?:\n[^\n]{0,160}(?:dissenting|concurring|assenting)[^\n]{0,90})?)$"
+)
+_NAME_ALONE = re.compile(
+    rf"(?m)(?:\A|(?<=[.:;”\"\]*]\n)|(?<=\n\n))\W*M[a-z]{{1,2}}[.,]? (?:Chief )?J(?:ustice|USTICE) "
+    rf"{_NAME}[.:]?$"
 )
 _NOTES = re.compile(r"(?m)^(?:NOTES|FOOTNOTES?|Notes|Footnotes):?$")
 _FIRST_NOTE = re.compile(r"(?m)^\[1\]")
@@ -153,8 +235,12 @@ _DISSENT_NOTE = re.compile(
     r"|\bdissenting[:,]\s+(?:mr\.\s+)?(?:chief\s+)?justices?\b"
     r"|\bfor (?:dissenting )?opinion of [^\n]{2,200}?\b(?:ante|post)\b"
 )
+_LOOSE_NOTES = "Footnotes"  # stands in for the author when the owner is unclear
 _NOTE_TAIL = 600  # more text than this after the note could be the dissent itself
 _LATE = 0.8  # a "start" this far into the text is not the start of the Court's opinion
+
+
+_NAME_FIRST = re.compile(r"(?m)^(?P<name>[A-Z][a-zA-Z]+), (?:Chief |Ch\. )?Justice\.$")
 
 
 def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
@@ -162,14 +248,41 @@ def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
     text = clean(text)  # headings are easier to find without page markers in front of them
     text, notes = _take_notes(text)
     limit = int(len(text) * _LATE)
-    start = _COURT_SPEAKS.search(text, 0, limit) or _COURT_SPEAKS_OTHER.search(text, 0, limit)
+    start = (
+        _COURT_SPEAKS.search(text, 0, limit)
+        or _COURT_SPEAKS_OTHER.search(text, 0, limit)
+        or _NAME_ALONE.search(text, 0, limit)
+    )
     body = text[start.start() :] if start and trim else text
-    cuts = [m for m in _SEPARATE.finditer(body) if _is_heading(m)]
-    ends = [m.start() for m in cuts] + [len(body)]
+    cuts = _find_headings(body, start.group() if start else "")
+    ends = [position for position, _, _ in cuts] + [len(body)]
     parts = [Opinion(MAJORITY, "", body[: ends[0]])]
-    for cut, end in zip(cuts, ends[1:], strict=True):
-        parts.append(Opinion(_role(cut["rest"]), cut["name"].title(), body[cut.start() : end]))
-    return _return_notes(parts, notes)
+    for (position, kind, author), end in zip(cuts, ends[1:], strict=True):
+        parts.append(Opinion(kind, author, body[position:end]))
+    return _return_notes([p for p in parts if p.text.strip()] or parts, notes)
+
+
+def _find_headings(body: str, start: str) -> list[tuple[int, str, str]]:
+    """Where each separate opinion begins, with its type and author."""
+    cuts = {}
+    for found in [*_NAME_ALONE.finditer(body), *_NAME_FIRST.finditer(body)]:
+        if found["name"].lower() not in start.lower() and body[: found.start()].strip():
+            cuts[found.start()] = (UNKNOWN, found["name"])
+    for found in _OPINION_OF.finditer(body):
+        rest = found["rest"]
+        if body[: found.start()].strip() and not re.search(r"\b(?:supra|ante|post|p\.)", rest):
+            named = re.search(r"(?i)concurring|dissenting", rest)
+            cuts[found.start()] = (_role(rest) if named else UNKNOWN, found["name"])
+    for found in _SEPARATE.finditer(body):
+        if not _is_heading(found):
+            continue
+        kind = _role(found["rest"])
+        if re.search(rf"(?i){_FOR_THE_COURT}", found.group()):
+            if not body[: found.start()].strip():
+                continue  # the Court's own opening, which may add "concurring in part"
+            kind = UNSPLIT  # one text that speaks partly for the Court and partly against it
+        cuts[found.start()] = (kind, found["name"])
+    return [(position, kind, author.title()) for position, (kind, author) in sorted(cuts.items())]
 
 
 def _take_notes(text: str) -> tuple[str, list[str]]:
@@ -177,14 +290,17 @@ def _take_notes(text: str) -> tuple[str, list[str]]:
     headings = list(_NOTES.finditer(text))
     if not headings:
         return text, []
-    section = text[headings[-1].end() :]
+    before, section = text[: headings[-1].start()], text[headings[-1].end() :]
+    if late := next((m for m in _SEPARATE.finditer(section) if _is_heading(m)), None):
+        before += section[late.start() :]  # an opinion printed after the notes
+        section = section[: late.start()]
     starts = [m.start() for m in _FIRST_NOTE.finditer(section)]
     if not starts:
-        return text[: headings[-1].start()], [section]
+        return before, [section]
     ends = starts[1:] + [len(section)]
     sets = [section[i:j] for i, j in zip(starts, ends, strict=True)]
     sets[0] = section[: starts[0]] + sets[0]
-    return text[: headings[-1].start()], sets
+    return before, sets
 
 
 def _return_notes(parts: list[Opinion], notes: list[str]) -> list[Opinion]:
@@ -195,7 +311,7 @@ def _return_notes(parts: list[Opinion], notes: list[str]) -> list[Opinion]:
         return [replace(parts[0], text=parts[0].text + "\n\n" + "\n".join(notes))]
     owners = [i for i, part in enumerate(parts) if "[1]" in part.text]
     if len(owners) != len(notes):
-        return [*parts, Opinion(UNKNOWN, "Footnotes", "\n".join(notes))]
+        return [*parts, Opinion(UNKNOWN, _LOOSE_NOTES, "\n".join(notes))]
     parts = list(parts)
     for i, note in zip(owners, notes, strict=True):
         parts[i] = replace(parts[i], text=parts[i].text + "\n\n" + note)
@@ -205,7 +321,9 @@ def _return_notes(parts: list[Opinion], notes: list[str]) -> list[Opinion]:
 def _is_heading(found: re.Match) -> bool:
     """Reject sentences such as "Justice Stevens, dissenting in Roe, argued that ..."."""
     line = found.group().strip()
-    return line[-1] in ".:]*" or line.lower().endswith(("dissenting", "concurring", "part"))
+    return line[-1] in ".:]*" or line.lower().endswith(
+        ("dissenting", "concurring", "assenting", "part")
+    )
 
 
 # --- Choosing between the sources ---------------------------------------------------------------
@@ -220,9 +338,8 @@ def choose_opinions(
 
     1. A slip opinion, because every page names its author. The dataset's labels are less
        reliable here: for McGirt v. Oklahoma they put a dissent inside the Court's opinion.
-    2. The dataset's separate opinions. The one labelled as the lead is still checked for
-       other opinions inside it: for Ramos v. Louisiana it holds
-       three concurrences and a dissent.
+    2. The dataset's separate opinions. Each is still checked for others inside it: the text
+       labelled as the lead of Ramos v. Louisiana holds three concurrences and a dissent.
     3. One combined text, divided at the lines that open each opinion.
     """
     usable = [o for o in source if (o.get("opinion_text") or "").strip()]
@@ -238,12 +355,13 @@ def choose_opinions(
         whole = max(usable, key=lambda o: (o["type"] == "010combined", len(o["opinion_text"])))
         opinions = _split_headings(whole["opinion_text"])
 
-    court = [o for o in opinions if o.type in (MAJORITY, UNKNOWN)]
-    if dissent_votes and not any(o.type in (DISSENT, MIXED) for o in opinions):
+    court = [o for o in opinions if o.type == MAJORITY or (o.type == UNKNOWN and not o.author)]
+    separate = [o for o in opinions if o not in court and o.type != CONCURRENCE]
+    if dissent_votes and not [o for o in separate if o.author != _LOOSE_NOTES]:
         if not any(_only_notes_a_dissent(o.text) for o in court):
             # Someone dissented, but the text does not show where, so nobody is credited.
             opinions = [replace(o, type=UNSPLIT) if o in court else o for o in opinions]
-    if plurality:
+    if plurality and not slip:  # slip pages already say which parts had a majority
         opinions = [replace(o, type=PLURALITY) if o.type == MAJORITY else o for o in opinions]
     cleaned = (replace(o, author=o.author.strip().title(), text=clean(o.text)) for o in opinions)
     return [o for o in cleaned if o.text]
@@ -254,20 +372,19 @@ def _is_slip(text: str) -> bool:
 
 
 def _split_labelled(parts: list[dict]) -> list[Opinion]:
-    """Use the dataset's labels, moving any opinion found inside the lead to its own entry."""
+    """Use the dataset's labels, giving any opinion found inside another its own entry."""
     labelled = [
         Opinion(_SOURCE_TYPES[o["type"]], o.get("author_str") or "", o["opinion_text"])
         for o in parts
     ]
-    known = {(o.type, o.author.lower()) for o in labelled}
     opinions = []
     for opinion in labelled:
-        if opinion.type not in (MAJORITY, PLURALITY):
-            opinions.append(opinion)
-            continue
+        elsewhere = {(o.type, o.author.lower()) for o in labelled if o is not opinion}
         first, *others = _split_headings(opinion.text, trim=False)
-        opinions.append(replace(opinion, text=first.text))
-        opinions += [o for o in others if (o.type, o.author.lower()) not in known]
+        if first.type == MAJORITY or opinion.type not in (MAJORITY, PLURALITY):
+            first = replace(opinion, text=first.text)  # the label is right about how it starts
+        opinions.append(first)
+        opinions += [o for o in others if (o.type, o.author.lower()) not in elsewhere]
     return opinions
 
 
@@ -275,3 +392,8 @@ def _only_notes_a_dissent(text: str) -> bool:
     """Whether the text ends by saying that a justice dissents, without giving the reasons."""
     body, _ = _take_notes(clean(text))
     return any(len(body) - m.end() <= _NOTE_TAIL for m in _DISSENT_NOTE.finditer(body))
+
+
+def says_i_dissent(text: str) -> bool:
+    """A warning sign in a text that should be the Court's. It is not used to divide texts."""
+    return bool(re.search(r"(?<![\"“'‘])\bI (?:\w+ ){0,3}dissent\b", text))

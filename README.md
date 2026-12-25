@@ -66,7 +66,7 @@ pytest
    python -m counselrag.ingest
    ```
 
-It checks those two files, downloads the opinions from [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases), and writes two tables to `data/clean`: 28,693 decisions and their opinions, each marked as the Court's, a concurrence or a dissent. It downloads about 32 GB, a few files at a time, and keeps about 550 MB.
+It checks those two files, downloads the opinions from [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases), and writes two tables to `data/clean`: 28,688 decisions and their opinions. Each opinion is marked as the Court's, a concurrence or a dissent, or as unclear when the text does not say (about 4% of opinions). It downloads about 32 GB, a few files at a time, and keeps about 550 MB.
 
 The Supreme Court Database is free for non-commercial use. It is not covered by this project's licence, and none of its data is in this repository.
 

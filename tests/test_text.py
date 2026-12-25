@@ -21,6 +21,11 @@ def kinds(text: str, **kwargs):
         ("a foot\xad\nnote", "a footnote"),
         ("see note * below", "see note * below"),
         ("1980-\n1985", "1980-\n1985"),
+        ("a well-\nknown rule", "a well-known rule"),
+        ("one *142 two *143 three *14415 U.S.C. 2", "one two three 15 U.S.C. 2"),
+        ("*12 a 162-*13163 (1951)", "a 162-163 (1951)"),
+        ("341 U. S. *4631956 and *464 on", "341 U. S. 1956 and on"),
+        ("a stray *604573 number", "a stray *604573 number"),
         ("one\r\n\r\n\r\n\r\ntwo", "one\n\ntwo"),
     ],
 )
@@ -119,6 +124,24 @@ def test_one_text_labelled_as_the_lead_can_still_hold_several_opinions():
     assert found == [("concurrence", "Sotomayor"), ("dissent", "Alito")]
 
 
+def test_a_labelled_concurrence_can_hold_a_dissent():
+    source = [
+        {"type": "020lead", "author_str": "Alito", "opinion_text": "We reverse."},
+        {
+            "type": "030concurrence",
+            "author_str": "Kavanaugh",
+            "opinion_text": "Justice KAVANAUGH, concurring.\nI join.\n"
+            "Justice GINSBURG, with whom Justice SOTOMAYOR joins, dissenting.\nI do not.\n",
+        },
+    ]
+    found = [(o.type, o.author, "I do not." in o.text) for o in choose_opinions(source, 2)]
+    assert found == [
+        ("majority", "Alito", False),
+        ("concurrence", "Kavanaugh", False),
+        ("dissent", "Ginsburg", True),
+    ]
+
+
 def test_a_lead_that_is_only_the_courts_opinion_keeps_its_author():
     source = [{"type": "020lead", "author_str": "White", "opinion_text": "We affirm."}]
     assert [(o.type, o.author) for o in choose_opinions(source, 0)] == [("majority", "White")]
@@ -141,18 +164,32 @@ def page(header: str, body: str, title: str = "2               DOE v. ROE") -> s
     return f"{title}\n\n                    {header}\n\n{body}\n"
 
 
+def first_page(header: str, body: str) -> str:
+    caption = "SUPREME COURT OF THE UNITED STATES\n_____\nNo. 1\nDOE v. ROE\n[June 1, 2013]\n"
+    return page(header, caption + body, "                Cite as: 569 U. S. ____ (2013)          1")
+
+
 SLIP = "\f".join(
     [
         page(
             "Syllabus", "A summary citing Summary v. Only.", "(Slip Opinion)   OCTOBER TERM, 2012"
         ),
-        page("Opinion of the Court", "JUSTICE KAGAN delivered the opinion of the Court."),
+        first_page(
+            "Opinion of the Court",
+            "  JUSTICE KAGAN delivered the opinion of the Court,\nexcept as to Part II.",
+        ),
         "3               Cite as: 569 U. S. ____ (2013)\n\nA page with no header.\n",
         page("Opinion of KAGAN, J.", "A part without a majority."),
-        page("Opinion of BREYER, J.", "JUSTICE BREYER, with whom X joins, concurring in part."),
-        page("ALITO, J., dissenting", "I would affirm."),
+        first_page(
+            "Opinion of BREYER, J.",
+            "  JUSTICE BREYER, with whom X joins, con-\ncurring in part.",
+        ),
+        first_page("ALITO, J., dissenting", "  JUSTICE ALITO, dissenting.\nI would affirm."),
         page("ALITO, J., dissenting", "More dissent."),
-        page("THOMAS, J., concurring in part and dissenting in part", "Both."),
+        first_page(
+            "Opinion of THOMAS, J.",
+            "  JUSTICE THOMAS, concurring in part and dissenting in part.\nBoth.",
+        ),
     ]
 )
 
@@ -160,7 +197,7 @@ SLIP = "\f".join(
 def test_slip_opinion_pages_say_who_is_speaking():
     parts = split(SLIP, dissent_votes=2)
     assert [(k, a) for k, a, _ in parts] == [
-        ("majority", ""),
+        ("majority", "Kagan"),
         ("plurality", "Kagan"),
         ("concurrence", "Breyer"),
         ("dissent", "Alito"),
@@ -168,9 +205,164 @@ def test_slip_opinion_pages_say_who_is_speaking():
     ]
     everything = " ".join(t for _, _, t in parts)
     assert "Summary v. Only" not in everything
-    assert "Cite as" not in everything and "DOE v. ROE" not in everything
+    assert "Cite as" not in everything and "2 DOE v. ROE" not in everything
     assert "A page with no header." in parts[0][2]
     assert "I would affirm." in parts[3][2] and "More dissent." in parts[3][2]
+
+
+# These headers are copied from real files, where two headers were printed on top of each other.
+@pytest.mark.parametrize(
+    ("garbled", "opening", "expected"),
+    [
+        (
+            "TOpinion J.,Tconcurring\nHOMAS, J.",
+            "JUSTICE THOMAS, with whom JUSTICE GORSUCH joins, concurring in part.",
+            ("concurrence", "Thomas"),
+        ),
+        (
+            "Opinion\nALITO, J.,ofdissenting\nthe Court",
+            "JUSTICE ALITO, dissenting.",
+            ("dissent", "Alito"),
+        ),
+        (
+            "THOMAS\nTHOMAS , J., concurring\n, J., concurring in judgment",
+            "JUSTICE THOMAS, concurring in the judgment.",
+            ("concurrence", "Thomas"),
+        ),
+    ],
+)
+def test_an_unreadable_header_does_not_hide_a_new_opinion(garbled, opening, expected):
+    text = "\f".join(
+        [
+            page("Syllabus", "Summary.", "(Slip Opinion)   OCTOBER TERM, 2012"),
+            first_page("Opinion of the Court", "JUSTICE KAGAN delivered the opinion of the Court."),
+            first_page(garbled, opening + "\nSeparate text."),
+            page(garbled, "More separate text."),
+        ]
+    )
+    court, separate = split(text, dissent_votes=0)
+    assert court[:2] == ("majority", "Kagan") and "eparate text" not in court[2]
+    assert separate[:2] == expected and "More separate text." in separate[2]
+
+
+def test_a_lead_opinion_after_the_summary_survives_an_unreadable_header():
+    garbled = "OpinionofofGthe\nOpinion Court\nORSUCH , J."
+    text = "\f".join(
+        [
+            page("Syllabus", "Summary.", "(Slip Opinion)   OCTOBER TERM, 2018"),
+            first_page(
+                garbled,
+                "JUSTICE GORSUCH announced the judgment of the Court and\ndelivered an opinion.",
+            ),
+            page(garbled, "The second page."),
+        ]
+    )
+    [lead] = split(text, dissent_votes=0)
+    assert lead[:2] == ("plurality", "Gorsuch")
+    assert "announced the judgment" in lead[2] and "The second page." in lead[2]
+
+
+def test_an_unreadable_header_inside_the_lead_marks_a_part_without_a_majority():
+    text = "\f".join(
+        [
+            first_page(
+                "Opinion of the Court", "JUSTICE KENNEDY delivered the opinion of the Court."
+            ),
+            page("OpinionofofKthe\nOpinion Court\nENNEDY , J.", "Only a plurality agreed."),
+            page("Appendix A to opinionCourt Court\nOpinion of the of the", "A table."),
+        ]
+    )
+    assert kinds(text, dissent_votes=0) == [("majority", "Kennedy"), ("plurality", "Kennedy")]
+
+
+def test_justices_can_dissent_together():
+    text = "\f".join(
+        [
+            first_page("Opinion of the Court", "JUSTICE KAGAN delivered the opinion of the Court."),
+            first_page("SCALIA, THOMAS, and ALITO, JJ., dissenting", "JUSTICE SCALIA, dissenting."),
+            page("SCALIA, THOMAS, and ALITO, JJ., dissenting", "Their second page."),
+        ]
+    )
+    assert [kind for kind, _ in kinds(text, dissent_votes=3)] == ["majority", "dissent"]
+
+
+COURT = "JUSTICE WHITE delivered the opinion of the Court.\nWe affirm.\n"
+
+
+@pytest.mark.parametrize(
+    ("heading", "expected"),
+    [
+        (
+            "Justice Stevens,\nwith whom Justice Ginsburg joins, dissenting.",
+            ("dissent", "Stevens"),
+        ),
+        (
+            "Mr. Justice Harlan, with whom Mr. Justice Frankfurter\njoins, concurring.",
+            ("concurrence", "Harlan"),
+        ),
+        (
+            "Me. Justice Douglas, with whom Me. Justice Black concurs, dissenting.",
+            ("dissent", "Douglas"),
+        ),
+        ("Mr Justice BALDWIN, dissenting.", ("dissent", "Baldwin")),
+        (
+            "Opinion of Mr. Justice Brennan, Mr. Justice White, and Mr. Justice Marshall, "
+            "concurring in the judgment in part and dissenting in part.",
+            ("concur_dissent", "Brennan"),
+        ),
+        ("Separate opinion of Mr. Justice McReynolds.", ("unknown", "Mcreynolds")),
+        ("Mr. Justice Marshall.", ("unknown", "Marshall")),
+        ("Baldwin, Justice.", ("unknown", "Baldwin")),
+        (
+            "MR. JUSTICE BROWN, with whom concurred MR. JUSTICE GRAY, assenting to the judgment.",
+            ("concurrence", "Brown"),
+        ),
+    ],
+)
+def test_every_real_form_of_heading_starts_a_new_opinion(heading, expected):
+    parts = split(f"{COURT}{heading}\nMy own view.\n", dissent_votes=0)
+    assert [(k, a) for k, a, _ in parts] == [("majority", ""), expected]
+    assert "My own view." in parts[1][2] and "My own view." not in parts[0][2]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Opinion of Mr. Justice Reed, supra, p. 461.",
+        "The rule was stated by\nMr. Justice Holmes.",
+        "Justice Stevens\nargued the point while he was still at the bar, concurring with others",
+    ],
+)
+def test_mentioning_a_justice_does_not_start_an_opinion(line):
+    assert kinds(f"{COURT}{line}\nWe go on.\n", dissent_votes=0) == [("majority", "")]
+
+
+def test_the_courts_opening_may_also_say_concurring_in_part():
+    text = (
+        "Justice Souter announced the judgment of the Court and delivered the opinion of the Court "
+        "with respect to Part I, concurring in part.\nThe Court's text.\n"
+        "Justice Scalia delivered the opinion of the Court with respect to Part II, and a "
+        "dissenting opinion.\nMixed text.\n"
+    )
+    source = [{"type": "020lead", "author_str": "Souter", "opinion_text": text}]
+    found = [(o.type, o.author) for o in choose_opinions(source, dissent_votes=4)]
+    assert found == [("majority", "Souter"), ("combined_unsplit", "Scalia")]
+
+
+def test_a_dissent_printed_after_the_footnotes_is_found():
+    text = f"{COURT}Noted.[1]\nNOTES\n[1] A note.\nJustice Stevens, dissenting.\nI would not.\n"
+    court, dissent = split(text, dissent_votes=1)
+    assert court[0] == "majority" and "A note." in court[2] and "I would not." not in court[2]
+    assert dissent[:2] == ("dissent", "Stevens")
+
+
+def test_early_reports_drop_the_lawyers_arguments():
+    text = (
+        "Mr Rowan, for the plaintiff in error, contended that the act was void.\n"
+        "Mr Justice STORY delivered the opinion of the Court.\n" + "We disagree. " * 20
+    )
+    [(kind, _, body)] = split(text, dissent_votes=0)
+    assert kind == "majority" and "Rowan" not in body
 
 
 def test_slip_pages_are_preferred_to_wrong_labels():

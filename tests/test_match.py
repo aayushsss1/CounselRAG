@@ -6,9 +6,11 @@ from counselrag.ingest.match import Row, cite_key, match, same_name
 from counselrag.ingest.scdb import Decision
 
 
-def decision(name="BROWN v. BOARD OF EDUCATION", us="347 U.S. 483", sct="74 S. Ct. 686", **kw):
+def decision(
+    name="BROWN v. BOARD OF EDUCATION", us="347 U.S. 483", sct="74 S. Ct. 686", id="1953-069", **kw
+):
     fields = {"decided": date(1954, 5, 17), "term": 1953, "docket": "1", "plurality": False}
-    return Decision("1953-069", name, us_cite=us, sct_cite=sct, dissent_votes=0, **(fields | kw))
+    return Decision(id, name, us_cite=us, sct_cite=sct, dissent_votes=0, **(fields | kw))
 
 
 def row(id, name="Brown v. Board of Education", cites=("347 U.S. 483",), **kw):
@@ -29,28 +31,58 @@ def test_incomplete_citations_have_no_key(text):
 @pytest.mark.parametrize(
     ("a", "b", "expected"),
     [
-        ("UNITED STATES v. MILLER", "United States v. Miller", True),
-        ("HARVER & ANOTHER v. UNITED STATES", "Harvey v. United States", True),
-        ("UNITED STATES v. SANDOVA", "United States v. Sandoval", True),
-        ("ARKANSAS v. TENNESSEE", "Arkansas v. Tennessee", True),
-        ("UNITED STATES v. THE COMMISSIONER", "United States v. Commissioner", True),
-        ("STATE OF WASHINGTON v. STATE OF OREGON", "Washington v. Oregon", True),
-        ("KANSAS v. COLORADO et al. DEFENDANTS", "Kansas v. Colorado", True),
-        ("RAILROAD COMPANY v. COLLECTOR", "Railroad Co. v. Collector", True),
-        ("STATE OF ALASKA v. UNITED STATES OF AMERICA", "Alaska v. United States", True),
-        ("in re PENNSYLVANIA COMPANY, PETITIONER", "In Re Pennsylvania Co.", True),
-        ("M. L. B. v. S. L. J.", "Mlb v. Slj", True),
-        ("UNITED STATES v. FLORIDA", "United States v. Louisiana", False),
-        ("UNITED STATES OF AMERICA v. ALASKA", "Boy Scouts of America v. Dale", False),
-        ("in re UNITED STATES", "United States v. Alaska", False),
-        ("MCGANN v. UNITED STATES", "Jones v. United States", False),
-        ("OKLAHOMA v. CASTLEBERRY", "Spencer v. South Carolina Tax Comm'n", False),
-        ("ARKANSAS v. TENNESSEE", "Arkansas v. Texas", False),
-        ("", "", False),
+        ("UNITED STATES v. MILLER", "United States v. Miller", "both"),
+        ("HARVER & ANOTHER v. UNITED STATES", "Harvey v. United States", "both"),
+        ("ARKANSAS v. TENNESSEE", "Arkansas v. Tennessee", "both"),
+        ("UNITED STATES v. THE COMMISSIONER", "United States v. Commissioner", "both"),
+        ("STATE OF WASHINGTON v. STATE OF OREGON", "Washington v. Oregon", "both"),
+        ("KANSAS v. COLORADO et al. DEFENDANTS", "Kansas v. Colorado", "both"),
+        ("RAILROAD COMPANY v. COLLECTOR", "Railroad Co. v. Collector", "both"),
+        ("in re PENNSYLVANIA COMPANY, PETITIONER", "In Re Pennsylvania Co.", "both"),
+        ("M. L. B. v. S. L. J.", "Mlb v. Slj", "both"),
+        ("HUGHES v. PPL ENERGYPLUS", "Hughes v. Talen Energy Marketing, LLC", "one"),
+        ("WEST VERSUS BARNES. et al.", "West v. Barnes", "both"),
+        ("MCGANN v. UNITED STATES", "Jones v. United States", "one"),
+        # Real mistakes made by earlier versions of these rules.
+        ("ANDERSON v. SMITH", "Illinois Central R. Co. v. Henderson Elevator Co.", "none"),
+        ("VOORHEES v. JOHN T. NOYE MANUFACTURING", "Keystone Manufacturing v. Adams", "none"),
+        ("PACIFIC LAND v. ELWOOD OIL COMPANY", "Riverside Oil Co. v. Hitchcock", "none"),
+        ("WILLIAM DAVIDSON v. STARCHER", "Dutton v. William Plairet", "none"),
+        ("BERNARDS v. JOHNSON", "Holiday v. Johnston", "none"),
+        ("UNITED STATES v. ISAACS", "Isaacs v. Jonas", "none"),
+        ("UNITED STATES OF AMERICA v. ALASKA", "Boy Scouts of America v. Dale", "none"),
+        ("OKLAHOMA v. CASTLEBERRY", "Spencer v. South Carolina Tax Comm'n", "none"),
+        ("", "", "none"),
     ],
 )
 def test_same_name(a, b, expected):
-    assert same_name(a, b) is expected
+    assert same_name(a, b) == expected
+
+
+def test_one_party_is_enough_only_with_the_same_date():
+    other = {"name": "Brown v. Talen Energy"}
+    found, _ = match([decision()], [row(1, **other)])
+    assert (found[0].row_id, found[0].names) == (1, "one")
+    found, _ = match([decision()], [row(1, filed=date(1954, 8, 1), **other)])
+    assert found == []
+
+
+def test_a_row_goes_to_the_decision_it_names():
+    rival = decision(id="1953-070", name="BROWN v. JONES")
+    found, missing = match([rival, decision()], [row(1)])
+    assert [m.scdb_id for m in found] == ["1953-069"]
+    assert [d.scdb_id for d in missing] == ["1953-070"]
+
+
+def test_an_empty_row_is_never_chosen():
+    empty = row(1, text_length=0, cited_by=50)
+    found, _ = match([decision()], [empty, row(2, cited_by=0)])
+    assert found[0].row_id == 2
+
+
+def test_a_much_longer_text_beats_a_better_known_stub():
+    found, _ = match([decision()], [row(1, text_length=90), row(2, cited_by=0, text_length=9000)])
+    assert found[0].row_id == 2
 
 
 def test_matches_on_either_citation():
@@ -66,7 +98,7 @@ def test_an_order_on_the_same_page_is_not_chosen():
 
 
 def test_ties_go_to_the_longest_text_and_are_marked():
-    found, _ = match([decision()], [row(1, text_length=50), row(2, text_length=5000)])
+    found, _ = match([decision()], [row(1, text_length=4000), row(2, text_length=5000)])
     assert (found[0].row_id, found[0].method) == (2, "longest")
 
 

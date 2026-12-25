@@ -21,7 +21,7 @@ import pyarrow.parquet as pq
 from . import fetch, sources
 from .match import Match, Row, match
 from .scdb import Decision, read_scdb
-from .text import MAJORITY, PLURALITY, TEXT_VERSION, UNSPLIT, choose_opinions
+from .text import MAJORITY, PLURALITY, TEXT_VERSION, UNSPLIT, choose_opinions, says_i_dissent
 
 COURT_TYPES = {MAJORITY, PLURALITY, UNSPLIT}  # texts that contain the Court's own opinion
 
@@ -86,7 +86,15 @@ def write_opinions(raw: Path, out: Path, wanted: dict[int, list[Decision]]) -> l
         with ProcessPoolExecutor(4) as pool:
             for opinions in pool.map(_opinions_in_file, jobs):
                 writer.write_table(pa.Table.from_pylist(opinions, OPINION_SCHEMA))
-                summary += [{**o, "text": None, "length": len(o["text"])} for o in opinions]
+                summary += [
+                    {
+                        **o,
+                        "text": None,
+                        "length": len(o["text"]),
+                        "warning": o["type"] in (MAJORITY, PLURALITY) and says_i_dissent(o["text"]),
+                    }
+                    for o in opinions
+                ]
     return summary
 
 
@@ -117,12 +125,14 @@ def report(
         "decisions": len(decisions),
         "matched": len(matches),
         "with_text": len(with_text),
+        "matches_on_one_party_and_date": sum(m.names == "one" for m in matches),
         "match_method": dict(Counter(m.method for m in matches)),
         "matches_more_than_a_year_apart": sum(not m.same_year for m in matches),
         "decisions_sharing_a_row": sum(n for n in shared.values() if n > 1),
         "opinions": dict(Counter(o["type"] for o in opinions).most_common()),
         "characters": dict(characters.most_common()),
         "by_decade": {k: dict(v) for k, v in sorted(by_decade.items())},
+        "court_texts_saying_i_dissent": sorted({o["scdb_id"] for o in opinions if o["warning"]}),
         "matched_without_court_opinion": [
             f"{d.scdb_id} {d.name}" for d in decisions if d.scdb_id in matched - with_court
         ],
@@ -164,7 +174,9 @@ def main() -> None:
     raw = options.data / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     fetch.check_scdb(raw)  # first, because the other download is long
-    if not options.skip_download:
+    if options.skip_download:
+        fetch.check_revision(raw)
+    else:
         fetch.fetch_opinions(raw)
     result = build(options.data)
     print(json.dumps({k: v for k, v in result.items() if k != "missing"}, indent=2))

@@ -131,9 +131,9 @@ We do not use the Caselaw Access Project website, because its `robots.txt` disal
 **Measured on 2026-12-24**
 - COLD Cases has 498,975 Supreme Court rows. Most are one-line orders.
 - 28,731 of 28,893 SCDB cases decided through July 2020 (99.4%) share a U.S. or `S. Ct.` citation with a row. Both forms are needed: U.S. citations alone match only 48.8% for 2010 to 2019.
-- A shared citation is not enough, because short decisions can start on the same page. Requiring the party names to agree as well leaves **28,693 matches (99.3%)**. The other 200 are listed as missing rather than given doubtful text.
-- 90% of the matches had a single candidate. 628 were settled only by taking the longest text, and are marked `longest`. A random 40 matches were checked by name and date, and all 40 were right.
-- Seven matched decisions have no opinion of the Court in the source, including *Ramos v. Louisiana* and *June Medical v. Russo*. The build report names them.
+- A shared citation is not enough, because short decisions can start on the same page. Both party names must agree as well, or one name and the date within a month. That leaves **28,688 matches (99.3%)**. The other 205 are listed as missing rather than given doubtful text.
+- 90% of the matches had a single candidate. 506 were settled only by taking the longest text, and are marked `longest`. Two samples of 40 were checked by name and date, one random and one from the harder matches. All 80 were right, which still leaves room for an error rate of a few percent.
+- Four matched decisions have no single opinion of the Court. The source lacks it for *Ramos v. Louisiana* and *American Legion v. American Humanist Association*, *Montana v. Wyoming* is a decree, and in *Brendale v. Confederated Tribes* the justices divided differently on each part. The build report names them.
 - Coverage is effectively nothing after mid-2020.
 
 **Ingest.** Download one of the 32 files, keep all Supreme Court rows, delete it, move on. Keeping every row matters because seven overruled cases, including *Baker v. Nelson*, have no SCDB match by citation. Cases outside SCDB will be added by a general rule during citation extraction: a row that a matched decision cites becomes a case. That avoids picking cases by hand from the answer key. The full download took about 8 minutes and keeps 315 MB. The build takes about 35 seconds.
@@ -145,21 +145,23 @@ We do not use the Caselaw Access Project website, because its `robots.txt` disal
 Most cases (74%) have one combined text and nothing else. When separate opinions exist, the combined text is nearly always there too, so loading everything would count citations twice. Of the cases that had dissenting votes, 31% have only one text.
 
 1. If the text is a slip opinion, divide it by the header on each page, such as "THOMAS, J., dissenting". This comes first because the dataset's own labels can be wrong: for *McGirt v. Oklahoma* they put a dissent inside the Court's opinion.
-2. Otherwise, if separate opinions exist, use them and ignore the combined text. Check the lead for other opinions inside it.
-3. Otherwise divide the combined text at the lines that open each opinion, such as "MR. JUSTICE HARLAN, dissenting." Drop the syllabus and the lawyers' arguments before the Court's opening line.
+2. Otherwise, if separate opinions exist, use them and ignore the combined text. Check each one for other opinions inside it. In *American Legion*, the text labelled as one concurrence holds five opinions.
+3. Otherwise divide the combined text at the lines that open each opinion, such as "MR. JUSTICE HARLAN, dissenting." Drop the syllabus and the lawyers' arguments before the Court's opening line. If no opening line is found, nothing is dropped, so some older texts still begin with arguments.
 4. If SCDB records dissenting votes but the text shows neither a dissent nor a note such as "JUSTICE PECKHAM dissents", mark the text `combined_unsplit`. Its author is unclear and it is never credited to the Court.
-5. Take plurality status from SCDB, because the dataset almost never labels it.
+5. Take plurality status from the page headers in slip opinions, and from SCDB elsewhere, because the dataset almost never labels it.
 6. When the type is unknown, tools say "opinion type unknown". They never guess.
 
-**How well this works.** Some decisions have both a combined text and labelled opinions. Dividing the combined text and comparing it with the labels shows where the dissent text ended up (`python -m counselrag.ingest.check_split`). The rules were adjusted on these same decisions, so this describes the dataset and is not a blind test. Text in neither of the last two columns was lost or left without a type.
+**How well this works.** Some decisions have both a combined text and labelled opinions. Dividing the combined text and comparing it with the labels shows where the dissent text ended up (`python -m counselrag.ingest.check_split`). This measures rules 1 and 3 only. In the real build these decisions mostly use rule 2, whose labels we cannot check this way. The rules were also adjusted on these decisions, so this is not a blind test. Text missing from the last three columns was lost or left without a type.
 
 | Period | Decisions | Dissent text found | Credited to the Court | Marked unclear |
 |---|---|---|---|---|
-| before 1875 | 233 | 58.1% | 1.1% | 31.8% |
-| 1875-1945 | 871 | 90.6% | 0.3% | 4.5% |
-| 1946-1969 | 1,375 | 95.7% | 0.5% | 0.9% |
+| before 1875 | 233 | 66.9% | 1.5% | 12.0% |
+| 1875-1945 | 868 | 90.1% | 0.4% | 4.9% |
+| 1946-1969 | 1,374 | 95.9% | 0.4% | 0.5% |
 | 1970-2009 | 2,764 | 94.5% | 0.6% | 1.1% |
-| 2010 onwards | 215 | 88.8% | 0.3% | 0.0% |
+| 2010 onwards | 216 | 89.4% | 0.2% | 0.0% |
+
+As a check on the real output, the build report lists every text credited to the Court that says "I dissent". There are seven among about 27,500, and some of those are quotations.
 
 Character offsets always refer to the cleaned text we store, which is saved with a version number.
 
