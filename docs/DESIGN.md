@@ -1,12 +1,14 @@
 # CounselRAG design
 
-Status: proposed, 2026-12-24. Nothing described here is built yet unless a section says so.
+Status: version 2, 2026-12-24, revised after an engineering review and a methodology review. Nothing described here is built yet unless a section says so.
 
 ## The question
 
 **How much of the gap between a small local model and a frontier model can a legal knowledge graph close, and on which kinds of questions?**
 
-The product built around that question answers a narrower one that matters to anyone citing a case: *is this Supreme Court decision still good law?*
+We test it on a question with a checkable answer: *has the Supreme Court overruled this decision?*
+
+We avoid the phrase "good law" for our own results. Lawyers use it more broadly than we can support. A decision can also lose force through a statute, a constitutional amendment, or later cases that never say "overruled".
 
 ## Why this project
 
@@ -20,43 +22,57 @@ The rebuild has three audiences:
 
 ## What prior work says
 
-- A small model with a domain graph can match a much larger model that has **no** retrieval. With the same graph, the larger model usually stays ahead. In one legal study the scores were 51.3 (8B with graph), 41.9 (large, no retrieval) and 58.7 (large, same graph), computed as unweighted category means from [LegalGraphRAG](https://aclanthology.org/2026.acl-long.1738/).
+- A small model with a domain graph can match a much larger model that has **no** retrieval. With the same graph, the larger model usually stays ahead. On Chinese criminal charge prediction the scores were 51.3 (8B with graph), 41.9 (large, no retrieval), 50.1 (large, plain retrieval) and 58.7 (large, same graph). These are unweighted category means computed from [LegalGraphRAG](https://aclanthology.org/2026.acl-long.1738/).
 - Graphs help on multi-hop and temporal questions. They do little for single-fact lookups and can hurt when the right answer is to decline ([RAG vs GraphRAG](https://arxiv.org/abs/2502.11371)).
-- Finding the overruled case in a full opinion is hard for large models: 71.19% for GPT-5 and 2.12% for Qwen3-235B ([Zhang et al.](https://arxiv.org/abs/2510.20941)).
-- We found no US benchmark that tests precedent validity properly. In [CAR](https://github.com/andremir/car-retrieval), for example, all 122 cases are overruled, so always answering "no" scores 100%.
+- We found no US benchmark that tests overruling properly. In [CAR](https://github.com/andremir/car-retrieval), for example, all 122 cases are overruled, so always answering "no longer good law" scores 100%.
 
 The literature search was limited. It must be repeated before any claim of novelty.
 
 ## Hypotheses
 
-Written before any results exist. The confirmatory tests are fixed when the plan is registered, before the test set is run.
+Written before any results exist, and fixed when the plan is registered.
 
-| | Hypothesis | What would prove it wrong |
-|---|---|---|
-| **H1** | On validity questions, a small model with graph and text beats the same model with the best text-only retrieval. | The difference is not above zero after correction. |
-| **H2** | On the broad set, small model + graph + text is no more than 5 points behind a frontier model with the best text-only retrieval. | The 95% interval for the difference reaches below -5 points. |
-| **H3** (exploratory) | The graph helps the small model more than it helps the frontier model. | The interaction is zero or negative. |
+**H1, the one confirmatory test.** On the overruling test set, a small model with text and graph tools scores higher than the same model with agentic text search. Both get the same loop, limits and instruction to check for later overruling. Tested at the 5% level.
+
+- *Supported:* the 95% interval for the difference lies wholly above zero.
+- *Contradicted:* it lies wholly below zero.
+- *Otherwise:* inconclusive, and reported that way.
+
+**H1 alone does not show that a graph is needed.** One tool returns overruling records directly, so a plain list might do as well. Three planned comparisons deal with that:
+
+| Comparison | What it tells us |
+|---|---|
+| Graph vs **flat list** (the same extracted records, no citation tools) | Whether graph structure adds anything beyond the records |
+| Graph without overruling records vs text search | Whether citation links alone help |
+| **Lookup with no model** | What the language model adds |
+
+If the graph does not beat the flat list, we attribute the gain to the extracted overruling records and not to graph structure.
+
+**Exploratory: the size of the gap.** We report raw scores for the small and frontier models with text and with the graph, always all four together. Share of gap closed is
+
+`(small+graph - small+text) / (frontier+text - small+text)`
+
+It is reported with its interval, and only when the starting gap is at least 10 points, because the ratio is unstable below that. We make no claim that the small model is "as good as" the frontier model. Showing that within 5 points would need about 940 to 2,600 questions, more than this design has.
 
 We expect little or no gain on single-fact questions and a possible loss on questions that should be declined. Those results are reported whatever they show.
-
-**We will not claim** that a small model "matches" or "beats" a frontier model on the strength of a comparison where only the small model had retrieval.
 
 ## Goals, non-goals and things that would make this a failure
 
 **Goals**
 - A Supreme Court citation and overruling graph, rebuildable with one command, with provenance on every edge and measured extraction accuracy.
-- A public test set for precedent validity that cannot be passed by always giving the same answer.
-- A benchmark in which every model gets the same evidence, tools and token budget.
-- A public demo that runs a small model.
+- A public overruling test set that cannot be passed by always giving the same answer or by using case metadata alone.
+- A benchmark in which every model is offered the same evidence, tools and retrieval budget.
+- A public demo that people can use in under a minute.
 
 **Non-goals for the first release**
 - Legal advice, state law, lower federal courts, or full coverage of statutes.
-- "Followed", "distinguished" or "criticised" labels. No open labels of usable quality exist at scale.
+- "Followed", "distinguished" or "criticised" labels. We found no open labels of usable quality at scale.
 - Reinforcement learning. It is expensive and unstable, and supervised tuning gives most of the gain in published work.
+- General legal benchmarks such as Bar Exam QA. They can be added later.
 
 **Failure even if everything runs**
-- The graph's answers and the test's answers come from the same table.
-- The demo says an overruled case is good law without showing its cutoff date.
+- The graph's answers and the test's answers come from the same source.
+- The demo tells someone that *Roe v. Wade* still stands.
 - A headline number that a careful reader can explain by an unfair baseline.
 
 ## Approaches considered
@@ -64,7 +80,7 @@ We expect little or no gain on single-fact questions and a possible loss on ques
 | Approach | For | Against |
 |---|---|---|
 | A. Polish the existing app: chat with your PDFs plus a Wikipedia graph | Fastest | Looks like many other projects. Wikipedia adds little that models have not memorised. No measurable claim. |
-| **B. Measurement study plus a good-law assistant (chosen)** | Shows data engineering, graph engineering and evaluation. Useful whichever way the result goes. Can become a poster. | More work before there is something to see. Rests on extracting overruling links accurately. |
+| **B. Measurement study plus an overruling checker (chosen)** | Shows data engineering, graph engineering and evaluation. Useful whichever way the result goes. Can become a poster. | More work before there is something to see. Rests on extracting overruling links accurately. |
 | C. Train a small model with reinforcement learning to walk the graph | Impressive to specialists | Needs rented GPUs, can collapse in training, and hides the graph work that the target roles care about. |
 
 B leaves room for C later, because the same tools and test set can be reused.
@@ -72,34 +88,33 @@ B leaves room for C later, because the same tools and test set can be reused.
 ## Architecture
 
 ```
- COLD Cases (CC0)         SCDB (non-commercial)
-        |                        |
-        v                        v
-   1. ingest  ---------->  2. match and clean
-                                 |
-                                 v
-                    3. extract and resolve citations
-                                 |
-                    4. detect overruling in opinion text
-                                 |
-             +-------------------+--------------------+
-             v                                        v
-   5a. passage index                        5b. property graph
-   (BM25 + vectors + reranker)              (cases, opinions, edges)
-             |                                        |
-             +-------------------+--------------------+
-                                 v
-                  6. typed tools (same for every model)
-                                 |
-                                 v
-                 7. agent loop: small or frontier model
-                                 |
-                                 v
-              8. structured answer + citation check
-                   |                          |
-                   v                          v
-               9. demo                 10. benchmark  <--- answer key
-                                                      (never enters 1-8)
+ COLD Cases (CC0)       SCDB (non-commercial)
+        |                      |
+        v                      v
+   1. ingest  -------->  2. match cases, choose opinion text
+                               |
+                               v
+                  3. extract and resolve citations
+                               |
+                  4. detect overruling in opinion text
+                               |
+             +-----------------+------------------+
+             v                                    v
+   5a. passage index                    5b. property graph
+             |                                    |
+             +-----------------+------------------+
+                               v
+                6. typed tools (same for every model)
+                               |
+                               v
+               7. agent loop: small or frontier model
+                               |
+                               v
+            8. structured answer + citation check
+                 |                          |
+                 v                          v
+             9. demo                 10. benchmark  <--- sealed answer key
+                                                    (never enters 1-8)
 ```
 
 ### Data
@@ -107,155 +122,226 @@ B leaves room for C later, because the same tools and test set can be reused.
 | Source | Use | Access and licence |
 |---|---|---|
 | [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases) | Opinions and metadata | CC0, open download. Pinned to revision `5d8d0d8457ef63b6463af9737da21d3badd924ad`. |
-| [Supreme Court Database](https://scdb.la.psu.edu/data/) (SCDB) | Identify real decisions; case metadata; flag for altered precedent | Treated as CC BY-NC. Fetched by script, never committed. |
-| [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | **Answer key only** | Rights statement to be confirmed before a derived file is published. |
-| [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | Decisions after the first release's cutoff | Free, token needed for the API. Later phase. |
-
-What we measured in COLD Cases on 2026-12-24, using only its small columns:
-
-- 498,975 rows belong to the Supreme Court. Most are one-line orders.
-- 31,242 rows have a U.S. Reports citation and are cited at least once. **This is not a usable filter by itself:** U.S. citations almost disappear after 2014, while Supreme Court Reporter (`S. Ct.`) citations continue to 2020. Matching to SCDB must accept either form.
-- Coverage is effectively nothing after mid-2020. *Dobbs* (2022) did not turn up.
-- Supreme Court rows are spread over every file, so ingest streams about 29 GB once and keeps an estimated 1 GB. The full stream has not been run yet.
+| [Supreme Court Database](https://scdb.la.psu.edu/data/) (SCDB) | Build: identify real decisions, plurality status, presence of dissents. Evaluation: dispositions and the altered-precedent flag. | Treated as CC BY-NC. Fetched by script, never committed. The older file is read as cp1252, not UTF-8. |
+| [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | **Starting point for the answer key only** | Rights statement to be confirmed before a derived file is published. |
+| [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | Decisions after the cutoff | Free, token needed for the API. Later phase. |
 
 We do not use the Caselaw Access Project website, because its `robots.txt` disallows automated access.
 
-**Cutoff.** The first release covers decisions through the end of the October 2019 term (July 2020). Every answer, page and dataset card states that date. Overrulings after it are left out of the test set.
+**Measured on 2026-12-24**
+- COLD Cases has 498,975 Supreme Court rows. Most are one-line orders.
+- 28,731 of 28,893 SCDB cases decided through July 2020 (99.4%) match a row by U.S. or `S. Ct.` citation. Both forms are needed: U.S. citations alone match only 48.8% for 2010 to 2019.
+- About 90% match exactly one row. Party name, date and "has citations" settle most of the rest and leave 711 cases that need a rule or a manual look.
+- Coverage is effectively nothing after mid-2020.
+
+**Ingest.** Download one of the 32 files, keep the matching Supreme Court rows, delete it, move on. One file took 17 seconds to download and 2 seconds to filter, at 2.2 GB peak memory. The whole run should take about 11 minutes, need about 1.2 GB of temporary space and keep about 0.5 GB. The full run has not been done yet.
+
+**Cutoff.** The first release covers decisions through the October 2019 term (July 2020). Every question, answer, page and dataset card says so.
+
+### Which opinion text to use
+
+Most cases (74%) have one combined text and nothing else. When separate opinions exist, the combined text is nearly always there too, so loading everything would count citations twice. Of the cases that had dissenting votes, 31% have only one text.
+
+1. If separate opinions exist, use them and ignore the combined text.
+2. Otherwise use the combined text with type `combined_unsplit`. Mark it when SCDB records dissenting votes.
+3. Remove the syllabus, which is not part of the opinion.
+4. Split modern combined texts at running headers such as "THOMAS, J., dissenting" where they exist.
+5. Take plurality status from SCDB, because the dataset almost never labels it.
+6. When the type is unknown, tools say "opinion type unknown". They never guess.
+
+Character offsets always refer to the cleaned text we store, which is saved with a version number.
 
 ### Graph schema
 
 | Node | Key fields |
 |---|---|
-| `Case` | id, name, U.S. and S. Ct. citations, date decided |
-| `Opinion` | case, type (majority, plurality, concurrence, dissent), author |
-| `Passage` | opinion, character offsets, text |
+| `CaseNode` | stable id, name, all known citations, date decided |
+| `Opinion` | type (majority, plurality, concurrence, dissent, `combined_unsplit`), author |
+| `Passage` | character offsets, text |
 | `Provision` | constitutional clause or U.S. Code section |
 
 | Edge | Meaning |
 |---|---|
-| `CITES` (Opinion to Case) | One per cited case, with count and the passages involved |
-| `OVERRULES` (Case to Case) | Scope (whole or part), evidence passage, confidence |
-| `DESCRIBED_AS_OVERRULED` (Opinion to Case) | A later opinion says the case was overruled. A second, separate signal. |
-| `INTERPRETS` (Opinion to Provision) | From statutory and constitutional citations in the text |
+| `HAS_OPINION`, `HAS_PASSAGE` | Structure |
+| `CITES` (Opinion to CaseNode) | One per cited case, with count and passages |
+| `OVERRULES` (CaseNode to CaseNode) | Scope (whole, part, unclear), evidence passage, which signals support it, confidence |
+| `DESCRIBED_AS_OVERRULED` (Opinion to CaseNode) | A later opinion says the case was overruled. Stores the overruling case when named. |
+| `INTERPRETS` (Opinion to Provision) | From statutory and constitutional citations |
 
-Every edge records its source, the extractor version and the text span that supports it. `CITES` starts at an opinion and not at a case, because a dissent citing a case is not the Court relying on it.
+Every edge records its source, the extractor version and the supporting text. `CITES` starts at an opinion because a dissent citing a case is not the Court relying on it. The node is `CaseNode` because `Case` is a reserved word in the database.
 
-### Finding overruling links without copying the answers
+### Resolving citations
 
-1. Find overruling language in majority and plurality opinions.
-2. Link it to a citation in the same or a neighbouring sentence.
-3. Classify the sentence: does *this* Court overrule *that* case, now? This must reject "we decline to overrule", "respondent asks us to overrule" and descriptions of past overrulings.
-4. Require the overruled case to be older.
-5. Record scope and evidence.
+A number lookup is not enough. In a sample of opinions since 2010, 44% of full U.S. citations had blank page numbers ("576 U. S. ___"). Before 1875, 72 of 155 citations to early named reporters ("6 Wheat. 204") found no match. The resolver therefore also uses case name plus year, and a table that converts early reporters to U.S. volumes. Accuracy is measured on about 200 citations spread across eras and checked by hand, and we report who checked them.
 
-SCDB's altered-precedent flag audits for misses, since it names the overruling case but not the overruled one. The Constitution Annotated table is used only to score the result.
+### Finding overruling links
 
-A separate graph built from the official table is reported as an **upper bound**, clearly labelled, and is never the main system.
+A first test on 42 known pairs showed how much the wording varies:
+
+| Search rule, within 600 characters | Pairs reachable |
+|---|---|
+| "overrul-" near a citation | 12 of 42 (29%) |
+| "overrul-" near a citation or the case name | 22 of 42 (52%) |
+| Wider wording near either | 34 of 42 (81%) |
+
+These are ceilings on what a classifier could then find. The method is:
+
+1. Find candidate passages in the Court's opinion using wide wording ("overrule", "disapprove", "no longer controlling", "reject" and similar) near a case name or a citation.
+2. Classify a full paragraph: does *this* Court overrule *that* case, now? Reject "we decline to overrule", "respondent asks us to overrule" and descriptions of past overrulings.
+3. Separately collect later descriptions such as "*X*, overruled by *Y*". **This is a main input, not a cross-check**, because later opinions often state plainly what the original left implicit.
+4. Merge the two signals, keep both sources of evidence, and require the overruled case to be older.
+
+SCDB's altered-precedent flag is **not** used here. It marks nearly every overruling decision in the answer key, so using it would hand the extractor most of the answer.
+
+### Two graphs, kept apart
+
+| | Benchmark graph | Product graph |
+|---|---|---|
+| Overruling links | Extracted from opinion text only | Extracted links, plus the published answer key, plus a short hand-made list of notices |
+| Notices | None | Overrulings after July 2020 and well-known displacement by amendment or statute |
+| Used in | Every reported score | The public demo |
+
+Every link in the product graph shows which source it came from.
 
 ### Storage
 
-Parquet files are the source of truth. The graph loads into [LadybugDB](https://github.com/LadybugDB/ladybug), the MIT-licensed fork of the archived Kuzu project, which runs inside the application and speaks Cypher. In a trial load, 28,090 cases and 284,940 edges took 12 MB, and a two-hop query took 10 ms. The fork is young, so all access goes through one small interface that could be backed by DuckDB instead.
+Parquet files are the source of truth. The graph loads into [LadybugDB](https://github.com/LadybugDB/ladybug) 0.24.1, pinned: the MIT-licensed fork of the archived Kuzu project, which runs inside the application and speaks Cypher. In a trial with synthetic data of this shape (29,000 cases, 58,000 opinions, 300,000 citations) it loaded in 0.7 seconds and took 15.6 MB. The fork is young, so all access goes through one small interface that DuckDB could back instead.
 
 ### Retrieval
 
-BM25 and vector search, merged by reciprocal rank fusion, then a cross-encoder reranker. This is also the strongest text-only baseline, so it gets the same care as the graph. The graph adds two things on top: it can bring in passages that search missed, and it attaches a note such as "overruled by X on date Y" to any passage from an affected case.
+BM25 and vector search, merged by reciprocal rank fusion, then a cross-encoder reranker. Passages follow paragraph breaks, with a target of about 300 tokens. The embedding model and reranker are chosen in step 9 from open-weight models that run on the laptop, by recall at 10 on development questions, and then frozen. This is also the core of the text-only baseline, so it gets the same care as the graph.
 
 ### Tools
 
-Small models write unreliable graph queries, so every model gets the same five fixed operations. Each accepts several cases at once and returns at most 20 ranked results plus a total count.
+Small models write unreliable graph queries, so every model gets the same fixed operations. Each accepts several cases at once and returns at most 20 ranked results plus a total count.
 
-| Tool | Purpose |
-|---|---|
-| `find_case(name_or_citation)` | Resolve a name or citation to a case |
-| `search_passages(query, case_ids?, before?)` | Hybrid text search |
-| `case_status(case_ids, as_of?)` | Overruling links with date, scope and evidence |
-| `citing_cases(case_ids, opinion_type?, after?, before?)` | Who cites this |
-| `cited_cases(case_ids, opinion_type?)` | What this cites |
+| Tool | Text search | Flat list | Citations only | Full graph |
+|---|---|---|---|---|
+| `find_case(name_or_citation)`: up to five candidates with name, citation and year | yes | yes | yes | yes |
+| `search_passages(query, case_ids?, before?)` | yes | yes | yes | yes |
+| `overruling_records(case_ids, as_of?)`: links with date, scope and evidence | | yes | | yes |
+| `citing_cases(case_ids, opinion_type?, after?, before?)` | | | yes | yes |
+| `cited_cases(case_ids, opinion_type?)` | | | yes | yes |
 
-In text-only conditions, `case_status`, `citing_cases` and `cited_cases` are removed and passage notes are switched off. Nothing else changes.
+Notes such as "overruled by X on date Y" appear on passages only in the full graph condition.
+
+**Limits, equal for all models:** six tool calls and 6,000 tokens of retrieved text per question. Reasoning tokens are not capped equally, because models use them differently. They are measured and reported.
 
 ### Answers
 
-The model returns a fixed structure: status (`good_law`, `overruled`, `overruled_in_part`, `cannot_determine`), the overruling case and year where relevant, supporting citations, and a short explanation. A deterministic check then confirms that every cited case exists and was actually retrieved.
-
-`cannot_determine` is a real answer. The absence of an overruling link is shown to users as "no overruling found in decisions through July 2020", not as proof that a case is good law.
+The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. Status is one of `overruled`, `overruled_in_part`, `no_overruling_found` or `cannot_determine`. A deterministic check then confirms that every cited case exists and was actually retrieved.
 
 ### Models
 
-Small candidates are Granite 4.2 3B and 8B, Qwen3-4B and Qwen3.5 4B. All are Apache-2.0. The final two are chosen on development questions and not on vendor scores. The comparison also includes one larger open model and Claude Opus 5.6 as the frontier model. The original fine-tuned Gemma 2B is run on the development set as a historical baseline.
+- **Small candidates:** Granite 4.2 3B and 8B, Qwen3-4B and Qwen3.5 4B, all Apache-2.0. **One is named as the primary model before registration**, chosen on development questions. A second is exploratory.
+- **Frontier:** Claude Opus 5.6, with the effort level reported and a small effort sweep on development questions.
+- **Historical baseline:** the original fine-tuned Gemma 2B, on development questions only.
+- **Tuning effort:** each model gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged.
 
-**Training data never contains Claude output.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. If fine-tuning happens, correct tool paths come from running queries on the graph, and any reasoning text comes from an openly licensed model. Claude may write code, review it, help draft test questions and act as the frontier baseline.
+**Training data never contains Claude output.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. If fine-tuning happens, correct tool paths come from running queries on the graph, and any reasoning text comes from an openly licensed model.
+
+**Claude does not write test questions**, because it is one of the systems being tested. Questions come from templates. Doctrine descriptions come from a person or an open model that is not in the comparison.
 
 ## Benchmark
 
 ### Test sets
 
-| Set | Size | Purpose |
-|---|---|---|
-| **Good-law set** (new) | About 480 at most | H1. Overruled cases paired with controls that are still good law. |
-| **Broad set** (new) | About 1,250, one per case, including the good-law set | H2. Adds direction, chains, counting, as-of-date, single-fact and unanswerable questions. |
-| [Bar Exam QA](https://huggingface.co/datasets/reglab/barexam_qa) | 1,195 | Does the graph help general legal reasoning? We expect not. |
-| [LegalBench](https://arxiv.org/abs/2308.11462) SCALR | 571 | Inexpensive outside check on Supreme Court reasoning. |
+| Question type | Items | Where the answer comes from | Why it is independent of the graph |
+|---|---|---|---|
+| **Overruling: status, by which case, what year** (H1) | About 400: 200 overruled, 200 controls | Corrected answer key | Benchmark graph links come only from opinion text |
+| Status as of an earlier date | About 100, analysed separately | Answer key dates | As above. These reuse H1 cases, so they never count as extra H1 items |
+| Single fact: how the Court disposed of the case | About 100 | SCDB disposition | Disposition is not loaded into the graph |
+| False premise and unanswerable | About 100 | Written so that the correct answer is known by construction | No edge holds the answer |
 
-The official table lists 280 distinct overruled cases before the cutoff is applied. About 40 are reserved for development.
+We dropped counting questions, because the graph's own totals would be the answer. Chains of overrulings are too rare to test (five or six cases), so they become worked examples.
 
-**Controls** are matched on decade, citation count and issue area, and include cases that were criticised but survived. A case missing from the official table is not proven to be good law, so controls also need an independent check, and a sample goes to someone with legal training.
+### The answer key
 
-**Question wording** includes descriptions of a doctrine that do not name the case, because keyword search nearly solves questions that do.
+The official table is a starting point and not the truth. By its own account it does not necessarily reflect the current state of the law. We confirmed two kinds of problem in it:
+
+- **Missing entries.** *Austin v. Michigan Chamber of Commerce* is absent, although *Citizens United* overruled it.
+- **Surprising entries.** *Plessy v. Ferguson* is listed as overruled by a 1983 case and not by *Brown*.
+
+So we publish a corrected key in which every change has a quotation and a reason. If more than one decision overruled a case, any of them is accepted. The table lists 276 distinct overruled cases before the cutoff.
+
+**Controls** are decisions for which we found no Supreme Court overruling through July 2020. A candidate is excluded if SCDB, later opinions, a statute or an amendment raises a doubt, or if it was overruled after the cutoff. Controls are matched to overruled cases on decade, issue area, whether anyone dissented, and citations received *before the overruling date*. Cases that were criticised but survived form a separate, individually reviewed group.
+
+**Labels need legal review.** The aim is for two legally trained readers to check every control and every partial overruling. If that is not possible, the dataset card and every result say the labels were not reviewed by lawyers.
+
+### Splits and sealing
+
+- Splits are by *group*: all cases linked through a shared overruling decision stay together. The 276 cases form 222 groups.
+- About 60 groups go to development. They include all 40 cases the engineering reviewer sampled and every case named in this document or its reviews.
+- The key is built **before** extraction work starts. The test part is stored outside the repository, its SHA-256 hash is committed, and whoever writes the extractor does not have it.
+- The test part is used once, after registration, to score both extraction and the models. It is published with the results.
 
 ### Rules against fooling ourselves
 
-1. **Any field used as an answer is excluded from the graph build.** The answer key lives in its own directory. An automated test fails if code outside the evaluation package reads it.
-2. **Splits are by case**, fixed before any tuning. No test case appears in training or prompt examples.
-3. **The test set is run once** for the confirmatory tests, after the plan is registered.
-4. **Every model gets every main condition** with the same corpus, prompts and token budget.
+1. **No answer may come from the same source or extraction step as the graph edge that would answer it.** Shared identifiers, names and dates are allowed and are listed in the dataset card.
+2. **Controls are never screened using the graph's own output.**
+3. **A classifier that sees only metadata must score near 50%** on the overruling set. Its score is published.
+4. **Every model gets every main condition** with the same corpus, tools and limits.
+5. Every question states "as of July 2020", since frontier models know later law.
+6. Every change to a threshold, prompt or label after this version is logged.
 
 ### Conditions
 
-Closed-book; BM25; hybrid with reranker; agentic text search (on a subset); graph only; graph and text; gold evidence; gold evidence with one item removed.
+| Condition | Overruling set | Other questions |
+|---|---|---|
+| Closed-book | yes | yes |
+| Single-shot hybrid retrieval | yes | yes |
+| Agentic text search (**H1 baseline**) | yes | yes |
+| Flat list | yes | |
+| Citations only | yes | |
+| Full graph (**H1 system**) | yes | yes |
+| Gold evidence | yes | |
+| Gold evidence with a key item removed | yes | |
+| Lookup with no model | yes, no model runs | |
 
-### Ablations
+That is about 4,400 runs per model. On this laptop, one call with a prompt of about 4,500 tokens took 11 to 13 seconds, so a small model needs roughly 15 hours for single calls and up to about two days with tool use.
 
-Fixed context budget; randomly rewired edges; 5%, 10% and 20% of edges deleted; a weaker and a stronger embedding model.
+**Ablations** use the primary small model on the overruling set only: randomly rewired edges, and 10% of edges deleted.
 
-### Memorisation
-
-Famous cases are in every model's training data. We report closed-book scores for every question, split results by how often a case is cited, and build a renamed copy of 300 to 400 items in which parties, citations and dates are changed in both the text and the graph.
+**Memorisation.** We report closed-book scores for every question, split results by how often a case is cited, and test a renamed copy of about 300 items in which parties, citations and dates are changed in both the text and the graph.
 
 ### Scoring and statistics
 
-- The main score is exact match on status, case and year, with set F1 for lists. No AI judge is involved in it.
+- The main score is exact match on status, overruling case and year. No AI judge is involved.
 - Correct, wrong and declined rates are reported separately.
-- Paired comparisons use McNemar's test and bootstrap intervals, with Holm's correction for the confirmatory tests.
-- At 30% disagreement between systems and 80% power, detecting 5 points needs about 940 questions and 10 points about 234. The good-law set can therefore detect about 7 points. The real disagreement rate comes from the development set, and sizes are updated before registration.
+- H1 uses McNemar's test on the same questions, with a bootstrap interval that resamples groups.
+- With 400 items and 80% power, H1 can detect a difference of about 8 points if the systems disagree on 30% of questions, and about 9 points at 40%. The real disagreement rate comes from development data.
 - Cost per correct answer, median and 95th-percentile latency, and the cost of building the graph are all reported.
 
 ## Checkpoints
 
-The thresholds are judgement calls, set now so they cannot move later.
+The thresholds are judgement calls, set now. Decisions use the point estimate, and the interval is always published beside it. Each checkpoint allows at most three attempts, and all attempts are reported.
 
-| | Question | Continue if | Otherwise |
-|---|---|---|---|
-| **1** | Can overruling links be extracted from text? | Precision at least 0.90 and recall at least 0.80 on held-out pairs | Publish the extraction study as the main result, and use the official-table graph only as a labelled upper bound |
-| **2** | Can the small model use correct evidence? | Within 15 points of the frontier model when both get gold evidence | Fine-tune, or change the model, before adding more graph features |
-| **3** | Is the frontier run affordable? | A 20-question pilot projects a total the owner approves | Reduce conditions before reducing questions |
+| | Question | Measured on | Continue if | Otherwise |
+|---|---|---|---|---|
+| **1** | Can overruling links be extracted from text? | About 75 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, where every link missing from the key is judged by hand by someone who does not know which system produced it. | Publish the extraction study as the main result, and run the model comparison only with a clearly labelled upper-bound graph |
+| **2** | Is the frontier run affordable? | A 20-question pilot | The projected total is approved by the owner | Cut conditions before questions |
+| **3** | Can the small model use correct evidence? | About 150 development items (interval about ±9 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
 
-Fine-tuning starts only after checkpoint 2 and only if untuned results leave room for it.
+**Checkpoint 1 may well fail.** Simple rules reach 81% of pairs at best before any classifier. The fallback is a real plan and still a useful result.
 
 ## Demo
 
-- **Ask about a case.** Shows the status, the passage that proves it, the path through the graph and the data cutoff.
-- **Check a brief.** Paste text or upload a PDF. Every Supreme Court citation in it is found and checked. Files are processed in memory and not stored. This keeps the original project's PDF feature and gives it a clear job.
-- **Compare.** Browse benchmark questions and see how each model answered with and without the graph. These answers are precomputed, so visitors cannot spend API money.
+- **Check a brief.** Paste text or upload a PDF, and every Supreme Court citation in it is found and checked. It needs no language model, so it can launch early and stay free. Uploaded files are deleted after processing. This gives the original project's PDF feature a clear job.
+- **Ask about a case.** Shows the status, the passage that proves it, the path through the graph and the cutoff.
+- **Compare.** Browse benchmark questions and see how each model answered in each condition. These answers are precomputed, so visitors cannot spend API money.
 
-The comparison pages are a static site. The live small model runs on a free hosted GPU space if limits allow, with recorded examples as a fallback.
+**Every "overruled" flag shows its evidence.** Overruled cases are only about 1% of decisions. Even a checker that is right 95% of the time on both kinds of case would have only about 16% of its flags correct at that rate.
+
+"Compare" is a static site. The live parts run on a Hugging Face ZeroGPU Space, which supports Gradio only and gives signed-out visitors [two GPU minutes a day](https://huggingface.co/docs/hub/spaces-zerogpu). Recorded examples are the fallback.
 
 ## Engineering
 
 - Python 3.12 package under `src/counselrag/` with `ingest`, `graph`, `retrieve`, `agent`, `evals` and `demo` modules.
 - Tests run in GitHub Actions on a small committed fixture corpus. No test needs the full data or an API key.
-- Secrets come from a git-ignored `.env`. The benchmark runner has a hard spending cap and caches every response.
+- A `.gitignore` is added in step 2, before any data or keys exist locally. Secrets come from `.env`.
+- The benchmark runner has a hard spending cap and caches every response.
 - Each run saves the code version, data revision, prompts, model identifiers and raw outputs.
+- Local models are served by Ollama, with constrained output where it is supported. Base and tuned models use the same serving setup.
 - The original code is kept under the tag `v0-course-project`.
 
 ## Delivery
@@ -263,24 +349,24 @@ The comparison pages are a static site. The live small model runs on a free host
 Each step is one pull request, reviewed separately for engineering and, where it touches evaluation, for methodology.
 
 1. This design.
-2. Project skeleton, automated checks, honest README, tag for the original code.
-3. Ingest and SCDB matching.
-4. Citation extraction and resolution, scored on about 200 checked citations.
-5. Overruling extraction, scored against the answer key. **Checkpoint 1.**
-6. Graph store and typed tools.
-7. Text retrieval baselines.
-8. Test sets and benchmark harness. **Checkpoint 2.**
-9. Small-model agent and development results.
-10. Frontier runs. **Checkpoint 3.**
-11. Fine-tuning, if justified.
-12. Demo.
-13. Results, dataset card and poster draft.
+2. Project skeleton, `.gitignore`, automated checks, honest README, tag for the original code.
+3. Ingest, SCDB matching and opinion text rules.
+4. Answer key, controls, splits and sealing.
+5. Citation extraction and resolution.
+6. Overruling extraction. **Checkpoint 1.**
+7. Graph store and typed tools.
+8. First public demo: "Check a brief".
+9. Text retrieval, agent loop and benchmark harness.
+10. Choice of small model and cost pilot. **Checkpoints 2 and 3.**
+11. Fine-tuning, only if checkpoint 3 or development results call for it.
+12. Registration, then the one test run.
+13. Full demo, results, dataset card and poster.
 
-The [CS&Law 2027 poster](https://computersciencelaw.org/2027-cfp/) deadline is 9 February 2027. It accepts work in progress, so steps 1 to 8 would be enough for an honest submission.
+The [CS&Law 2027 poster](https://computersciencelaw.org/2027-cfp/) deadline is 9 February 2027. It accepts work in progress, so steps 1 to 6 would be enough for an honest submission.
 
 ## Decisions for the owner
 
 - **Licence.** The repository has none, so others may not legally reuse it. Proposed: MIT for code, CC BY 4.0 for the new test set.
-- **API budget** for frontier runs. The rough estimate is $600 for the full design, to be replaced by the pilot's measurement.
-- **Legal review.** A few paid hours from a lawyer or advanced law student, on about 100 items, would do more for credibility than any other spending.
+- **API budget** for frontier runs. The earlier estimate of $600 was for a larger design. The pilot replaces it.
+- **Legal review** of the controls and partial overrulings, by two law students or lawyers. This would add more credibility than any other spending.
 - **Registration.** Publishing the plan on OSF needs the owner's account.
