@@ -241,11 +241,18 @@ _OPINION_OF = re.compile(
 _NAME_ALONE = re.compile(
     r"(?m)(?:\A|(?<=\n\n)|(?<=[.”\"\]*]\n)|(?<=[.”\"]\d\n)|(?<=[.”\"]\d\d\n))\W*"
     rf"(?i:mr?s?[.,]? |m[a-z][.,]? )(?:Chief |CHIEF )?J(?:ustice|USTICE) {_NAME}[.:]?$"
+    r"(?!\n[a-z])"  # not "Mr. Justice Butler / and I are of opinion"
 )
 _NAME_FIRST = re.compile(
     r"(?m)^(?P<name>[A-Z][a-zA-Z]+), (?:(?:Chief |Ch\. )?Justice|(?:C\. ?|Ch\. ?)?J)\.$"
 )
-_JUST_DECIDED = re.compile(r"(?i)\bso ordered\b|\b(?:affirm|revers|dismiss)")
+_JUDGMENT = re.compile(r"(?i)\bso ordered\b|\b(?:affirm|revers|dismiss)")
+_POSITIONS = r"(?i)took no part|not present|absent|\b(?:concur|dissent)s?\b"
+_COUNSEL = re.compile(
+    r"(?i)\b(?:for|contra)\b[^.]{0,60}\b(?:appell|plaintiff|defendant|petitioner|respondent|claimant"
+    r"|united states|in error)|\bcontra\b|\bsubmitted\b|\bargued\b"
+    r"|\bno (?:appearance|brief|counsel)\b"
+)
 _NOTES = re.compile(r"(?m)^(?:NOTES|FOOTNOTES?|Notes|Footnotes):?$")
 _FIRST_NOTE = re.compile(r"(?m)^\[1\]")
 _DISSENT_NOTE = re.compile(
@@ -265,6 +272,8 @@ def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
     text = clean(text)  # headings are easier to find without page markers in front of them
     text, notes = _take_notes(text)
     limit = int(len(text) * _LATE)
+    # A labelled text that opens with a justice's name is that justice's, whoever comes later.
+    has_author = not trim and re.match(rf"(?i)\W*{_JUSTICE}\s+{_NAME}", text)
     start = (
         _COURT_SPEAKS.search(text, 0, limit)
         or _COURT_SPEAKS_OTHER.search(text, 0, limit)
@@ -272,19 +281,34 @@ def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
         or _only_name(text)
     )
     if start and not re.search(r"(?i)deliver|announce|curiam|by the court", start.group()):
-        if _JUST_DECIDED.search(text[: start.start()][-400:]):
+        labelled_late = not trim and start.start() > _SHORT
+        second_name = has_author and start.start() > 0
+        if labelled_late or second_name or _ends_with_judgment(text[: start.start()]):
             start = None  # a name alone, after a judgment, opens a separate opinion
     body = text[start.start() :] if start and trim else text
     cuts = _find_headings(body, start.group() if start else "")
     ends = [position for position, _, _ in cuts] + [len(body)]
     first = MAJORITY
     if not start and cuts and cuts[0][1] == UNKNOWN and (trim or ends[0] < _SHORT):
-        if not _JUST_DECIDED.search(body[: ends[0]][-400:]):
+        if not has_author and not _ends_with_judgment(body[: ends[0]]):
             first = UNKNOWN  # early justices each gave an opinion, and this is only the caption
     parts = [Opinion(first, "", body[: ends[0]])]
     for (position, kind, author), end in zip(cuts, ends[1:], strict=True):
         parts.append(Opinion(kind, author, body[position:end]))
     return _return_notes([p for p in parts if p.text.strip()] or parts, notes)
+
+
+def _ends_with_judgment(before: str) -> bool:
+    """Whether a decision has just been announced, so that what follows is a separate opinion.
+
+    A summary of the case also says that the court below "affirmed", but the lawyers' names
+    come between that and the opinion.
+    """
+    lines = [line for line in before.split("\n") if line.strip()]
+    while lines and re.search(_POSITIONS, lines[-1][-200:]):
+        lines.pop()
+    last = lines[-1][-200:] if lines else ""
+    return bool(_JUDGMENT.search(last)) and not _COUNSEL.search(last)
 
 
 def _only_name(text: str) -> re.Match | None:

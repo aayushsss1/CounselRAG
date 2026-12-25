@@ -343,6 +343,7 @@ def test_every_real_form_of_heading_starts_a_new_opinion(heading, expected):
     [
         "Opinion of Mr. Justice Reed, supra, p. 461.",
         "The rule was stated by\nMr. Justice Holmes.",
+        "It is so.\nMr. Justice Butler\nand I are of opinion that it is so.",
         "Justice Stevens\nargued the point while he was still at the bar, concurring with others",
     ],
 )
@@ -396,6 +397,40 @@ def test_when_every_justice_speaks_no_text_is_called_the_courts():
         ("unknown", "Chase"),
         ("unknown", "Cushing"),
     ]
+
+
+@pytest.mark.parametrize(
+    "counsel", ["Mr. W. Hallett Phillips for appellant.", "Mr. Durant, contra."]
+)
+def test_a_lower_courts_judgment_is_not_the_end_of_the_case(counsel):
+    text = (
+        f"The court below dismissed the bill, and he appealed.\n{counsel}\nWOODS, J.\nWe agree.\n"
+    )
+    [(kind, _, body)] = split(text, dissent_votes=0)
+    assert kind == "majority" and body.startswith("WOODS, J.")
+
+
+def test_a_short_labelled_opinion_does_not_swallow_the_next_justices():
+    source = [
+        {
+            "type": "020lead",
+            "author_str": "Black",
+            "opinion_text": "Mr. Justice Black\nWe reverse.",
+        },
+        {
+            "type": "030concurrence",
+            "author_str": "Stewart",
+            "opinion_text": "Mr. Justice Stewart\nconcurs in the judgment in No. 544.\n"
+            "Mr. Justice Douglas.\nOhio has closed its ballot to new parties.",
+        },
+    ]
+    found = [(o.type, o.author, o.text) for o in choose_opinions(source, dissent_votes=0)]
+    assert [f[:2] for f in found] == [
+        ("majority", "Black"),
+        ("concurrence", "Stewart"),
+        ("unknown", "Douglas"),
+    ]
+    assert "Ohio" in found[2][2] and "Ohio" not in found[1][2]
 
 
 def test_a_single_name_opens_the_courts_opinion():
