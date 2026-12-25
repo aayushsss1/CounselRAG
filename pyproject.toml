@@ -13,6 +13,7 @@ license-files = ["LICENSE"]
 dependencies = ["duckdb>=1.4,<2", "pyarrow>=18"]
 
 [project.optional-dependencies]
+evals = ["pypdf>=6"]
 dev = ["pytest>=8", "ruff>=0.9"]
 
 [tool.setuptools.packages.find]
