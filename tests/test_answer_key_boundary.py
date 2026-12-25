@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 PACKAGE = Path(__file__).parents[1] / "src" / "counselrag"
-FORBIDDEN_TEXT = ("answer_key", "sealed")
+FORBIDDEN_TEXT = ("answer_key", "answerkey", "sealed", "counselrag.evals")
 
 
 def imported_names(node: ast.AST, package: str) -> list[str]:
@@ -27,16 +27,27 @@ def imported_names(node: ast.AST, package: str) -> list[str]:
     return []
 
 
+def mentioned_text(node: ast.AST) -> list[str]:
+    """Strings, variable names and attribute names used by a node."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, ast.Attribute):
+        if node.attr == "evals" and isinstance(node.value, ast.Name):
+            return [f"{node.value.id}.evals"]
+        return [node.attr]
+    return []
+
+
 def violations(source: str, package: str) -> list[str]:
     found = []
     for node in ast.walk(ast.parse(source)):
-        for name in imported_names(node, package):
-            if name == "counselrag.evals" or name.startswith("counselrag.evals."):
-                found.append(f"line {node.lineno}: imports {name}")
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            for text in FORBIDDEN_TEXT:
-                if text in node.value.lower():
-                    found.append(f"line {node.lineno}: mentions {text!r}")
+        for text in [*imported_names(node, package), *mentioned_text(node)]:
+            normalised = text.lower().replace("-", "_")
+            for forbidden in FORBIDDEN_TEXT:
+                if forbidden in normalised:
+                    found.append(f"line {node.lineno}: uses {text!r}")
     return found
 
 
@@ -65,6 +76,12 @@ def test_module_does_not_touch_the_answer_key(path: Path):
         "from ..evals.keys import load",
         "open('data/answer_key.csv')",
         "path = 'Sealed/test.json'",
+        "open('data/answerkey.parquet')",
+        "open(root / 'answer-key.csv')",
+        "importlib.import_module('counselrag.evals.keys')",
+        "import counselrag\ncounselrag.evals.keys.load()",
+        "from config import ANSWER_KEY_PATH",
+        "path = settings.answer_key_path",
     ],
 )
 def test_checker_catches(source: str):

@@ -20,8 +20,8 @@ opinions ──> citations ──> overruling links ──> graph ──┐
 
 Three choices matter most:
 
-- **The links come from the opinions.** An official table of overruled decisions is used to check the answers, never to build the graph being tested.
-- **The comparison is fair.** The small model with the graph is tested against the same model with strong text search, and against a frontier model that gets the same graph.
+- **The benchmark's links come from the opinions.** An official table of overruled decisions is used to check the answers, never to build the graph being tested. The public demo is separate, and will use the official table until results are published.
+- **The comparison is fair.** The small model with the graph will be tested against the same model with strong text search, and against a frontier model that gets the same graph.
 - **Failure is allowed.** Success and failure are defined in advance, and the results will be published either way.
 
 The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/DESIGN.md).

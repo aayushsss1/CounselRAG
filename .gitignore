@@ -6,8 +6,9 @@
 # Data is downloaded or rebuilt, never committed
 /data/
 *.parquet
-*.lbug
-!tests/fixtures/**
+*.lbug*
+!tests/fixtures/**/*.parquet
+!tests/fixtures/**/*.lbug
 
 # Private notes and sealed evaluation material
 /local_docs/
