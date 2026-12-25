@@ -1,0 +1,82 @@
+from datetime import date
+
+import pytest
+
+from counselrag.ingest.match import Row, cite_key, match, same_name
+from counselrag.ingest.scdb import Decision
+
+
+def decision(name="BROWN v. BOARD OF EDUCATION", us="347 U.S. 483", sct="74 S. Ct. 686", **kw):
+    fields = {"decided": date(1954, 5, 17), "term": 1953, "docket": "1", "plurality": False}
+    return Decision("1953-069", name, us_cite=us, sct_cite=sct, dissent_votes=0, **(fields | kw))
+
+
+def row(id, name="Brown v. Board of Education", cites=("347 U.S. 483",), **kw):
+    fields = {"filed": date(1954, 5, 17), "cited_by": 10, "text_length": 1000}
+    return Row(id, name, citations=cites, **(fields | kw))
+
+
+@pytest.mark.parametrize("text", ["347 U.S. 483", "347 U. S. 483", " 347 US 483 "])
+def test_spacing_and_dots_do_not_matter(text):
+    assert cite_key(text) == (347, "US", 483)
+
+
+@pytest.mark.parametrize("text", ["", "347 U.S. ___", "1954 U.S. LEXIS 2094x", "No. 12-3"])
+def test_incomplete_citations_have_no_key(text):
+    assert cite_key(text) is None
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("UNITED STATES v. MILLER", "United States v. Miller", True),
+        ("HARVER & ANOTHER v. UNITED STATES", "Harvey v. United States", True),
+        ("UNITED STATES v. SANDOVA", "United States v. Sandoval", True),
+        ("ARKANSAS v. TENNESSEE", "Arkansas v. Tennessee", True),
+        ("UNITED STATES v. THE COMMISSIONER", "United States v. Commissioner", True),
+        ("MCGANN v. UNITED STATES", "Jones v. United States", False),
+        ("OKLAHOMA v. CASTLEBERRY", "Spencer v. South Carolina Tax Comm'n", False),
+        ("ARKANSAS v. TENNESSEE", "Arkansas v. Texas", False),
+        ("", "", False),
+    ],
+)
+def test_same_name(a, b, expected):
+    assert same_name(a, b) is expected
+
+
+def test_matches_on_either_citation():
+    only_sct = row(7, cites=("74 S.Ct. 686",))
+    found, missing = match([decision(us="")], [only_sct])
+    assert (found[0].row_id, found[0].method, missing) == (7, "only", [])
+
+
+def test_an_order_on_the_same_page_is_not_chosen():
+    order = row(1, name="Smith v. Jones", cited_by=0, text_length=9000)
+    found, _ = match([decision()], [order, row(2)])
+    assert (found[0].row_id, found[0].method, found[0].candidates) == (2, "rules", 2)
+
+
+def test_ties_go_to_the_longest_text_and_are_marked():
+    found, _ = match([decision()], [row(1, text_length=50), row(2, text_length=5000)])
+    assert (found[0].row_id, found[0].method) == (2, "longest")
+
+
+def test_another_case_on_the_same_page_is_refused():
+    found, missing = match([decision()], [row(1, name="Smith v. Jones")])
+    assert found == [] and len(missing) == 1
+
+
+def test_a_wrong_citation_is_rescued_by_name_and_date():
+    other_page = row(3, cites=("347 U.S. 497",), filed=date(1954, 5, 18))
+    found, _ = match([decision()], [row(1, name="Smith v. Jones"), other_page])
+    assert (found[0].row_id, found[0].method) == (3, "name_and_date")
+
+
+def test_a_different_year_is_kept_but_marked():
+    found, _ = match([decision()], [row(1, filed=date(1960, 1, 1))])
+    assert found[0].same_year is False
+
+
+def test_unmatched_decisions_are_returned():
+    found, missing = match([decision()], [row(1, name="Smith v. Jones", cites=("1 U.S. 1",))])
+    assert found == [] and len(missing) == 1
