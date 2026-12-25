@@ -134,6 +134,7 @@ We do not use the Caselaw Access Project website, because its `robots.txt` disal
 - A shared citation is not enough, because short decisions can start on the same page. Both party names must agree as well, or one name and the date within a month. That leaves **28,694 matches (99.3%)**. The other 199 are listed as missing rather than given doubtful text.
 - 90% of the matches had a single candidate. 512 were settled only by taking the longest text, and are marked `longest`. Two samples of 40 were checked by name and date, one random and one from the harder matches. All 80 were right, which still leaves room for an error rate of a few percent.
 - Nineteen matched decisions have no single opinion of the Court, and the build report names them. In 14 of them, from 1793 to 1812, each justice spoke separately, as in *Calder v. Bull*. The source lacks the Court's opinion for *Ramos v. Louisiana* and *American Legion v. American Humanist Association*, *Montana v. Wyoming* is a decree, and in *Brendale v. Confederated Tribes* the justices divided differently on each part. In *Davy's Executors v. Faw* the Court's opinion is there but marked unclear, because remarks by two justices follow it.
+- About 150 opinions, nearly all since 1980, speak for the Court only in some parts. In *Arizona v. Fulminante* the lead opinion dissents in one part, and an opinion labelled as a dissent speaks for the Court on that point. The labels apply to whole opinions, so the extractor must treat an overruling passage in such an opinion as unclear unless the part is known.
 - Coverage is effectively nothing after mid-2020.
 
 **Ingest.** Download one of the 32 files, keep all Supreme Court rows, delete it, move on. Keeping every row matters because seven overruled cases, including *Baker v. Nelson*, have no SCDB match by citation. Cases outside SCDB will be added by a general rule during citation extraction: a row that a matched decision cites becomes a case. That avoids picking cases by hand from the answer key. The full download took about 8 minutes and keeps 315 MB. The build takes about 35 seconds.
@@ -282,16 +283,36 @@ The official table is a starting point and not the truth. By its own account it 
 
 So we publish a corrected key in which every change has a quotation and a reason. If more than one decision overruled a case, any of them is accepted. The table lists 276 distinct overruled cases before the cutoff.
 
-**Controls** are decisions for which we found no Supreme Court overruling through July 2020. A candidate is excluded if it was overruled after the cutoff, or if reading the relevant passage shows that the label itself is in doubt. Doubtful cases are found with a separate keyword search and then read. A word match alone is never enough. Every exclusion is logged with a reason and counted. At least a quarter of the controls must have later opinions that use overruling language near the case name, such as "we decline to overrule". Controls are matched to overruled cases on decade, issue area, whether anyone dissented, and citations received *before the overruling date*. Those counts come from CourtListener's citation map, not from our own extraction, so the test set is not shaped by the graph being tested. Each control joins its matched case's group for splitting and resampling. Contested cases form a separate group that is scored and reported.
+**Controls** are decisions for which we found no Supreme Court overruling through July 2020.
+
+- **Reading.** Two readers must both answer "not overruled" from passages in later opinions. A decision that no later opinion mentions cannot be a control, because nobody could check it.
+- **Finding the passages.** A separate search, not the extractor, looks for overruling language near the citation, the old reporter citation ("8 Wall. 603" for 75 U.S. 603) or the party names. Where there is none, the readers see the latest mentions.
+- **Left out.** Decisions overruled or openly abandoned after the cutoff, decisions the table names on either side, and a second decision between the same parties within five years of a listed one, because it usually falls with the first. Every control dropped after reading is logged and counted.
+- **Hard cases.** At least a quarter of the controls must have overruling language near a later citation, such as "we decline to overrule".
+- **Matching.** Controls match overruled cases on decade, issue area, dissenting votes, number and length of opinions, and Supreme Court citations, both before the overruling date and in all. Citation counts come from CourtListener's citation map and not from our own extraction, so the graph being tested does not shape the test set. Only the Supreme Court's citations are counted, because the dates of other courts' opinions are in a separate 55 GB file.
+- **Parts.** Each control joins its matched case's group for splitting and resampling. Its passages never come from a decision that settles a case in the other part.
+
+An overruled case is confirmed when two readers see the overruling. If they rely only on hints in a separate opinion, the owner decides. Overruled cases without a control are marked and scored separately, because the two sides must stay balanced.
 
 **Scope.** In the main score, `overruled` and `overruled_in_part` both count as correct for an overruled case, because the official table marks some partial overrulings as whole. Scope is scored separately.
 
-**No lawyer has checked the labels.** None is available for this release, and the dataset card and every result say so. The substitute is weaker but open to inspection: every label rests on a quoted passage, two independent passes read each one, and the owner decides every disagreement and spot-checks about 50 more. Some of that reading is done by AI agents, including Claude, which is also a system under test. We disclose that, and publish the quotations so anyone can check them. Review by legally trained readers is the first planned improvement.
+**No lawyer has checked the labels.** None is available for this release, and the dataset card and every result say so. The substitute is weaker but open to inspection. Two readers judge each passage separately, following [written instructions](READING.md), without being told which cases are supposed to be overruled. A program checks that every quotation is really in the passage. Overruled cases they do not settle get a third reading with more passages, and doubtful controls are replaced. The owner decides what is still open and spot-checks about 50 more, on a page that does not say what the readers answered or which items are open. (Open items can have somewhat longer passages.) If the owner does not confirm a label, including by answering "can't tell", the case is scored separately as contested. The three readers are AI agents (Claude models), and Claude is also a system under test. We disclose that, and publish the quotations so anyone can check them. Review by legally trained readers is the first planned improvement.
+
+**What the readings showed** (measured 2026-12-25, before the owner's review):
+
+- The first two readers agreed on 91.2% of 615 items about whether a case was overruled (Cohen's kappa 0.84). When 35 settled overruled items were hidden among later ones, a reader gave the same answer as before 98.6% of the time.
+- 245 of the 276 listed cases were confirmed from a passage. 32 items went to the owner, including 30 cases that nothing else settles. One case has no usable passage and is left out.
+- The table is incomplete. Of 382 candidate controls that were read, both readers independently saw that the Court had overruled or abandoned 22, although the table does not list them. A "never overruled" label taken from the table without reading would often be wrong. In all, 64 candidates were dropped, three of them because the review agent found that later decisions had rejected or left behind their rule.
+- 264 overruled cases have a control. Seven others are outside SCDB, and five lost theirs in the last checks. 138 controls have overruling language near a later citation.
+- The classifier that sees only metadata reaches 53.7% on all pairs and 51.4% on the test part, where chance alone varies by about 2.6 points. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.
+
+**What an agent review changed.** The first set of controls had three faults, all found by a reviewer checking the data. The search missed old reporter citations, so 119 controls had been accepted with nobody reading anything, and at least one of them had in fact been overruled. Another control had been read, but was a second decision in a listed dispute that very likely fell with the first. Matching ignored the number of opinions and dissenting votes. The owner's page showed first the passage that a reader had relied on. All three were fixed before the owner saw the page.
 
 ### Splits and sealing
 
-- Splits are by *group*: all cases linked through a shared overruling decision stay together. The 276 cases form 222 groups.
-- About 60 groups (about 85 cases) go to development. They include all 40 cases the engineering reviewer sampled (committed as a development file in step 4) and every case named in this document or its reviews. That leaves about 190 overruled cases for testing.
+- Splits are by *group*: all cases linked through a shared overruling decision stay together, and so do a case and its overruler when the overruler was itself overruled later. The 276 cases form 218 groups.
+- About 60 groups (about 90 cases) go to development. They are the groups that somebody working on the extractor has already seen: the 40 cases the engineering reviewer sampled, every case named in this document, the code, the notes or the reviews, and every case seen while the key was built. None was drawn at random, so development cases are on average better known than test cases. That leaves about 185 overruled cases for testing.
+- The split is fixed last, at sealing, so that a case seen by accident can still move to development.
 - The key is built and frozen **before** overruling extraction starts, and its SHA-256 hash is committed.
 
 **The seal prevents tuning. It does not keep secrets.** The official table is public, and AI agents may already know many overrulings. What stays sealed is the split, our corrections and the controls. So:
@@ -306,7 +327,7 @@ So we publish a corrected key in which every change has a quotation and a reason
 
 1. **No answer may come from the same source or extraction step as the graph edge that would answer it.** Shared identifiers, names and dates are allowed and are listed in the dataset card.
 2. **Controls are never screened using the graph's own output.**
-3. **A classifier that sees only case metadata and the question text must score at most 55%** on the overruling set, where 50% is chance. Its score is published.
+3. **A classifier that sees only case metadata and the question text must score at most 55%** on the overruling set, where 50% is chance. Its score is published. `build balance` runs it, tested on groups it has not seen.
 4. **Models are compared only on the same questions and conditions**, with the same corpus, tools and limits.
 5. Every question states its as-of date, normally July 2020, since frontier models know later law.
 6. Every change to a threshold, prompt or label after this version is logged.
@@ -347,7 +368,7 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 
 | | Question | Measured on | Continue if | Otherwise |
 |---|---|---|---|---|
-| **1** | Can overruling links be extracted from text? | About 85 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of other opinions, which the sealing script draws from outside the test groups. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
+| **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of other opinions, which the sealing script draws from outside the test groups. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
 | **2** | Is the frontier run affordable? | A 20-question pilot | The projected total fits the budget and the owner approves it | Shrink the frontier subset or drop conditions |
 | **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
 
