@@ -49,8 +49,9 @@ button { font: inherit; padding: .4rem .9rem; cursor: pointer; }
 <button id="save" type="button">Save answers</button></header>
 <h1>Did the Supreme Court overrule the earlier case?</h1>
 <p>Judge only from the passages shown. "Can't tell" is a good answer when it is true.
-A dissent or concurrence cannot overrule a case, but it can report that the Court did. Your
-answers are kept in this browser as you go. When you finish, or want to stop, press <b>Save answers</b>.</p>
+A dissent or concurrence cannot overrule a case, but it can report that the Court did.
+Your answers are kept in this browser as you go. When you finish, or want to stop, press
+<b>Save answers</b>.</p>
 <main>__ITEMS__</main>
 <script>
 const key = "label-check-__VERSION__", saved = JSON.parse(localStorage.getItem(key) || "{}");
