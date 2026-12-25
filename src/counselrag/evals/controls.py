@@ -25,7 +25,6 @@ NOT_CONTROLS = {
     "403 U.S. 602": "described by the Court as abandoned after the cutoff (Kennedy, 2022)",
     "295 U.S. 602": "challenged after the cutoff (Trump v. Slaughter)",
     "533 U.S. 431": "challenged after the cutoff (NRSC v. FEC)",
-    "323 U.S. 214": "disputed: repudiated in Trump v. Hawaii (2018) without a formal overruling",
     "494 U.S. 652": "overruled by Citizens United (2010) but missing from the table",
 }
 HARD_SHARE = 0.4  # the design asks for at least 0.25, and some are lost when they are read

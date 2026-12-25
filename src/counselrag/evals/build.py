@@ -144,6 +144,10 @@ def compare(folder: Path) -> dict:
             result = answers.verdict(item["kind"], a, b)
             if any(found.values()):
                 result = "look again"  # a label must rest on words that are really there
+            shown = " ".join(x["text"] for x in item["excerpts"])
+            if reading.named_otherwise(shown, item["cite"], item["name"]):
+                result = "look again"
+                problems["cited under another name"] += 1
         results[f"{item['kind']}: {result}"] += 1
         if result == "look again":
             readings = {r: asdict(x) if x else None for r, x in (("A", a), ("B", b))}

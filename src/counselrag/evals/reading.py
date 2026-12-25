@@ -106,6 +106,12 @@ def cite_in(text: str, cite: str) -> bool:
     return bool(re.search(cite_pattern(cite), text))
 
 
+def named_otherwise(text: str, cite: str, name: str) -> bool:
+    """Whether a text cites the page but never uses the name. It may mean another case."""
+    names = short_names(name) or [side for side in re.split(r"\s+v\.?\s+", name) if side]
+    return cite_in(text, cite) and not any(re.search(rf"\b{re.escape(n)}\b", text) for n in names)
+
+
 def merge(spans: Sequence[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
     """Join overlapping passages, unless the result would be too long to read."""
     merged: list[tuple[int, int, int]] = []

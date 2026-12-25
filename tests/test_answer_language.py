@@ -8,7 +8,7 @@ from counselrag.evals.answers import Answer, agreement, problem, verdict
 from counselrag.evals.citations import CitedBefore, keep_known
 from counselrag.evals.controls import Features, choose
 from counselrag.evals.language import find
-from counselrag.evals.reading import MAX_CHARS, Opinion, excerpts, short_names
+from counselrag.evals.reading import MAX_CHARS, Opinion, excerpts, named_otherwise, short_names
 
 
 def cites(text):
@@ -37,6 +37,13 @@ def test_the_party_that_later_opinions_use_as_a_short_name():
     assert short_names("United States v. Halper") == ["Halper"]
     assert short_names("Louisville Railroad Co. v. Letson") == ["Louisville", "Letson"]
     assert short_names("Pennsylvania v. New York") == []
+
+
+def test_a_citation_under_another_name_is_noticed():
+    text = "See Gamma v. Delta, 800 U. S. 1."
+    assert named_otherwise(text, "800 U.S. 1", "Alpha v. Beta")
+    assert not named_otherwise(text, "800 U.S. 1", "Gamma v. Delta")
+    assert not named_otherwise(text, "801 U.S. 1", "Alpha v. Beta")
 
 
 def test_the_courts_own_words_are_always_shown():
