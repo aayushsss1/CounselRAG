@@ -41,6 +41,10 @@ def _plain(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" .\"'").lower()
 
 
+def has(text: str, quote: str) -> bool:
+    return _plain(quote) in _plain(text)
+
+
 def problem(answer: Answer | None, item: Mapping) -> str:
     """Why an answer cannot be used as it stands, or nothing."""
     if answer is None:
@@ -51,7 +55,7 @@ def problem(answer: Answer | None, item: Mapping) -> str:
         return ""
     if not answer.quote:
         return "no quote"
-    if not any(_plain(answer.quote) in _plain(x["text"]) for x in item["excerpts"]):
+    if not any(has(x["text"], answer.quote) for x in item["excerpts"]):
         return "quote not in the passages"
     return ""
 
@@ -75,7 +79,7 @@ def well_supported(found: list[tuple[Answer, Mapping]]) -> bool:
             continue
         plain += answer.answer != UNSAID
         for x in item["excerpts"]:
-            if _plain(answer.quote) in _plain(x["text"]):
+            if has(x["text"], answer.quote):
                 later = x["later_id"] != item.get("claimed_by") and answer.answer != UNSAID
                 if later or x["opinion"] in COURT:
                     return True

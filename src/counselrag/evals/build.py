@@ -15,6 +15,7 @@ tested.
 """
 
 import argparse
+import hashlib
 import json
 import random
 import re
@@ -48,6 +49,7 @@ DEV_GROUPS = 60
 PACKET = 40  # items in one packet
 SPOT_CHECKS = 50
 EXCLUDED = "excluded_controls.jsonl"
+SEEN = "seen.txt"  # citations that someone working on the extractor has already seen
 PASSAGES = 4  # shown for each item in the first reading
 REPEATS = 0.15  # settled items hidden among new ones, so that a packet is not all controls
 WIDER = 1800  # extra characters on each side
@@ -424,10 +426,19 @@ def make_review(folder: Path) -> dict:
         raise SystemExit(f"{waiting} items still have to be read.")
     items = {i["item"]: i for i in _records(folder / "items.jsonl") if i["excerpts"]}
     items |= {n: i for n, i in _third_items(folder).items() if n in items}
+    readings = _readings(folder)
+    for number, item in items.items():
+        quotes = [r[number].quote for r in readings if number in r and r[number].quote]
+        item["evidence"] = [
+            n
+            for n, x in enumerate(item["excerpts"])
+            if any(answers.has(x["text"], q) for q in quotes)
+        ]
     still_open = [i for n, i in items.items() if status[n] == "owner"]
     settled = [i for n, i in items.items() if status[n] == "settled"]
     chosen = review.pick(still_open, settled, SPOT_CHECKS, _seed(folder))
-    version = f"{_seed(folder) % 10**6}-{len(chosen)}"
+    text = json.dumps(chosen, sort_keys=True)
+    version = hashlib.sha256(text.encode()).hexdigest()[:12]  # answers belong to one page only
     (folder / "review.html").write_text(review.page(chosen, version), "utf-8")
     return {"open": len(still_open), "spot_checks": len(chosen) - len(still_open)}
 
@@ -445,8 +456,8 @@ def seal_key(args) -> dict:
     folder, raw, clean = args.key, args.data / "raw", args.data / "clean"
     if not args.owner:
         raise SystemExit("Give the answers saved from the review page with --owner.")
-    if not args.seen_cites or not args.seen_text:
-        raise SystemExit("List what has been seen, with --seen-cites and --seen-text.")
+    if not (folder / SEEN).exists() or not args.seen_text:
+        raise SystemExit(f"List what has been seen, in {SEEN} and with --seen-text.")
     owner = review.read_answers(args.owner.read_text("utf-8"))
     items = _records(folder / "items.jsonl")
     status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
@@ -462,13 +473,11 @@ def seal_key(args) -> dict:
     entries = seal.divide_again(
         _entries(folder),
         [{**about[pair["control"]], "overruled": pair["overruled"]} for pair in pairs],
-        *_seen(args.seen_cites, args.seen_text),
+        *_seen([folder / SEEN, *args.seen_cites], args.seen_text),
     )
     found = seal.records(entries, pairs, labels, about)
-    a, b, _ = _readings(folder)
-    both = [(a[n], b[n]) for n in sorted(a.keys() & b.keys())]
     extra = {
-        "readers": answers.agreement(both),
+        "readers": compare(folder)["agreement"],
         "owner_spot_checks": dict(checks),
         "excluded": sum(label == "excluded" for label in labels.values()),
     }

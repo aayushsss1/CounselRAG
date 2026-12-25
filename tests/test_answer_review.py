@@ -67,8 +67,29 @@ def test_two_passages_are_chosen_by_a_fixed_rule_and_shown_by_date():
         passage(1980, plain),
     ]  # fmt: skip
     assert views(chosen) == (["1950", "1970"], ["1950", "1960", "1970", "1980"])
-    chosen["relied_on"] = {"passage": "A", "quote": "See Alpha"}
-    assert views(chosen)[0] == ["1950", "1970"]
+
+
+def test_what_a_reader_relied_on_can_be_found_below_and_is_not_marked():
+    chosen = item("0001")
+    chosen["excerpts"] = [
+        passage(1950 + n, f"Alpha v. Beta, 800 U.S. 1, is overruled. {n}") for n in range(9)
+    ]
+    chosen["excerpts"].append(passage(1990, "They relied on this.", "dissent"))
+    before = views(chosen)
+    assert "1990" not in before[0] + before[1]
+    chosen["evidence"] = [9]
+    after = views(chosen)
+    assert after[0] == before[0] and "1990" in after[1] and len(after[1]) == 4
+    assert "evidence" not in page([chosen], "v1")
+
+
+def test_a_passage_that_names_the_case_goes_before_one_that_does_not():
+    chosen = item("0001")
+    chosen["excerpts"] = [
+        passage(1950, "See Alpha v. Beta."), passage(1960, "Nothing about it."),
+        passage(1970, "Nothing again."), passage(1940, "Alpha was sound.", "dissent"),
+    ]  # fmt: skip
+    assert views(chosen)[0] == ["1940", "1950"]
 
 
 def test_the_decision_that_is_said_to_overrule_is_always_in_view():
@@ -85,7 +106,7 @@ def test_every_item_has_the_same_layout():
     many["excerpts"] = [passage(1950 + n, "Alpha v. Beta is overruled.") for n in range(10)]
     text = page([one, many], "v1")
     assert text.count("<summary>Longer passages</summary>") == 2
-    assert len(views(many)[1]) == 6
+    assert len(views(many)[1]) == 4
 
 
 def test_long_passages_are_cut_to_the_part_about_the_case():

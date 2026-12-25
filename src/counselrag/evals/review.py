@@ -20,7 +20,7 @@ CHOICES = {
     "cannot_tell": "Can't tell from this",
 }
 SHOWN, SHORT = 2, 700  # passages in view, and characters in each
-FULL = 6  # passages in full below them
+FULL = 4  # passages in full below them
 _KEYWORDS = re.compile(r"(?i)\b(overrul\w*|overturn\w*|disapprov\w*|repudiat\w*|no longer)\b")
 
 _PAGE = """<!doctype html>
@@ -50,6 +50,8 @@ button { font: inherit; padding: .4rem .9rem; cursor: pointer; }
 <h1>Did the Supreme Court overrule the earlier case?</h1>
 <p>Judge only from the passages shown. "Can't tell" is a good answer when it is true.
 A dissent or concurrence cannot overrule a case, but it can report that the Court did.
+<b>Before you answer "No" or "Can't tell", open "Longer passages"</b>, because the two passages
+in view are short extracts chosen by a program.
 Your answers are kept in this browser as you go. When you finish, or want to stop, press
 <b>Save answers</b>.</p>
 <main>__ITEMS__</main>
@@ -102,19 +104,30 @@ def page(items: Iterable[dict], version: str) -> str:
 def _article(item: dict) -> str:
     """Two passages chosen by a fixed rule, in date order, and the full text below them.
 
-    The page never shows which passage a reader relied on or what they answered. Every item
-    looks the same, whether it is open or settled.
+    The page never says which passage a reader relied on or what they answered, only makes
+    sure that it can be found below. Every item has the same layout, open or settled.
     """
     about = item["cite"], item["name"]
     order = sorted(item["excerpts"], key=lambda x: x["decided"], reverse=True)
-    order.sort(key=lambda x: (strength(x["text"], *about), x["opinion"] not in COURT))
+    order.sort(
+        key=lambda x: (
+            strength(x["text"], *about),
+            not _names_case(x["text"], *about),
+            x["opinion"] not in COURT,
+        )
+    )
     shown = order[:SHOWN]
     claimed = [x for x in order if x["later_id"] == item.get("claimed_by")]
     if claimed and not any(x in shown for x in claimed):
         shown[-1] = claimed[0]  # what the listed decision itself says is always in view
     shown.sort(key=lambda x: x["decided"])
     passages = "".join(_passage({**x, "text": shorten(x["text"], *about)}) for x in shown)
-    full = sorted(order[:FULL], key=lambda x: x["decided"])
+    evidence = [item["excerpts"][n] for n in item.get("evidence", [])]
+    full = []
+    for x in evidence + shown + order:
+        if x not in full and len(full) < FULL:
+            full.append(x)
+    full.sort(key=lambda x: x["decided"])
     passages += "<details><summary>Longer passages</summary>"
     passages += "".join(_passage(x) for x in full) + "</details>"
     choices = "".join(
@@ -129,6 +142,12 @@ def _article(item: dict) -> str:
         f'<fieldset aria-label="Was {title} overruled?">{choices}</fieldset>'
         f'<textarea rows="1" aria-label="Note (optional)" placeholder="Note (optional)"></textarea>'
         "</article>"
+    )
+
+
+def _names_case(text: str, cite: str, name: str) -> bool:
+    return bool(cites.places(text, cite)) or any(
+        re.search(rf"\b{re.escape(n)}\b", text) for n in short_names(name)
     )
 
 
