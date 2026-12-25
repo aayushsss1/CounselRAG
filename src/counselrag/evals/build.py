@@ -1,8 +1,9 @@
 """Build the answer key in a folder outside the repository: ``python -m counselrag.evals.build``.
 
 ``draft`` writes the entries, the controls and the packets to read. ``compare`` checks what
-the two readers wrote and lists the items that need a closer look. Both print totals only,
-because whoever runs them may also work on the extractor being tested.
+the two readers wrote and lists the items that need a closer look. ``deeper`` gathers more
+passages for those. All of them print totals only, because whoever runs them may also work
+on the extractor being tested.
 """
 
 import argparse
@@ -14,6 +15,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
+from string import ascii_uppercase
 
 import duckdb
 
@@ -24,11 +26,12 @@ from . import answers, citations, controls, key, language, reading, table
 LINKS = "supreme_court_citations.parquet"
 DEV_GROUPS = 60
 PACKET = 40  # items in one packet
+DEEPER, DEEPER_PACKET = 10, 20  # passages for each doubtful item, and items in those packets
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=["draft", "compare"])
+    parser.add_argument("step", choices=["draft", "compare", "deeper"])
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--key", type=Path, required=True, help="folder outside the repository")
     parser.add_argument("--seen-cites", type=Path, nargs="*", default=[])
@@ -42,8 +45,10 @@ def main() -> None:
                 "These packets have been read. A new draft would not match the answers."
             )
         totals = draft(args.data, args.key, args.seen_cites, args.seen_text)
-    else:
+    elif args.step == "compare":
         totals = compare(args.key)
+    else:
+        totals = deeper(args.data, args.key)
     print(json.dumps(totals, indent=2))
 
 
@@ -205,73 +210,112 @@ def _first_overruled(entry: key.Overruled, decided: dict[str, date]) -> date:
     return min(decided.get(case_id, date(year, 12, 31)) for case_id, year in by)
 
 
-def _items(raw, clean, entries, pairs) -> list[dict]:
-    """One item for each overruling claimed by the table, and one for each control."""
-    names, cites, decided = {}, {}, {}
-    for case_id, name, cite, when in duckdb.sql(f"""
-        select k.scdb_id, r.case_name, coalesce(k.us_cite, ''), k.decided
-        from '{clean}/cases.parquet' k join '{raw}/scotus_*.parquet' r on r.id = k.row_id
-    """).fetchall():
-        names[case_id], cites[case_id], decided[case_id] = name, cite, when
-    opinions = defaultdict(list)
-    citing = defaultdict(set)
-    for case_id, kind, text in duckdb.sql(
-        f"select scdb_id, type, text from '{clean}/opinions.parquet' order by opinion_id"
-    ).fetchall():
-        opinions[case_id].append(reading.Opinion(case_id, kind, text))
-        for volume, page in set(re.findall(r"\b(\d{1,3}) ?U\. ?S\.,? (\d{1,4})\b", text)):
-            citing[f"{volume} U.S. {page}"].add(case_id)
+class Passages:
+    """Finds what later opinions say about a case."""
 
-    def item(kind, case_id, cite, name, year, found) -> dict:
-        shown = [
+    def __init__(self, raw: Path, clean: Path):
+        self.names, self.cites, self.decided = {}, {}, {}
+        for case_id, name, cite, when in duckdb.sql(f"""
+            select k.scdb_id, r.case_name, coalesce(k.us_cite, ''), k.decided
+            from '{clean}/cases.parquet' k join '{raw}/scotus_*.parquet' r on r.id = k.row_id
+        """).fetchall():
+            self.names[case_id], self.cites[case_id], self.decided[case_id] = name, cite, when
+        self.opinions = defaultdict(list)
+        self.citing = defaultdict(set)
+        for case_id, kind, text in duckdb.sql(
+            f"select scdb_id, type, text from '{clean}/opinions.parquet' order by opinion_id"
+        ).fetchall():
+            self.opinions[case_id].append(reading.Opinion(case_id, kind, text))
+            for volume, page in set(re.findall(r"\b(\d{1,3}) ?U\. ?S\.,? (\d{1,4})\b", text)):
+                self.citing[f"{volume} U.S. {page}"].add(case_id)
+
+    def later(self, cite: str, after: date, without: tuple = ()) -> list[reading.Opinion]:
+        cases = (i for i in self.citing[cite] if self.decided[i] > after and i not in without)
+        return [
+            o for i in sorted(cases, key=lambda i: (self.decided[i], i)) for o in self.opinions[i]
+        ]
+
+    def overruled(self, entry: key.Overruled, by: str, limit: int) -> list[reading.Excerpt]:
+        """What the overruling decision says, then other cases, as controls also have."""
+        after = self.decided.get(entry.case_id, date(entry.year, 12, 31))
+        others = self.later(entry.cite, after, without=entry.by)
+        extra = reading.excerpts(others, entry.cite, entry.name, limit // 2, mentions=False)
+        own = self.opinions.get(by, [])
+        found = reading.excerpts(own, entry.cite, entry.name, limit - 1, mentions=True)
+        return [*found[: limit - len(extra)], *extra] if found else []
+
+    def control(self, case_id: str, limit: int) -> list[reading.Excerpt]:
+        cite = self.cites[case_id]
+        later = self.later(cite, self.decided[case_id])
+        return reading.excerpts(later, cite, self.names[case_id], limit, mentions=False)
+
+    def show(self, found: list[reading.Excerpt]) -> list[dict]:
+        return [
             {
-                "later_case": names[x.later_case],
+                "later_case": self.names[x.later_case],
                 "later_id": x.later_case,
-                "decided": str(decided[x.later_case]),
+                "decided": str(self.decided[x.later_case]),
                 "opinion": x.opinion,
                 "text": x.text,
             }
-            for x in sorted(found, key=lambda x: decided[x.later_case])
+            for x in sorted(found, key=lambda x: self.decided[x.later_case])
         ]
-        return {
-            "kind": kind, "case_id": case_id, "cite": cite, "name": name, "year": year,
-            "excerpts": shown,
-        }  # fmt: skip
 
-    def later_opinions(cite, after) -> list[reading.Opinion]:
-        later = sorted((i for i in citing[cite] if decided[i] > after), key=decided.get)
-        return [opinion for case_id in later for opinion in opinions[case_id]]
 
+def _items(raw, clean, entries, pairs) -> list[dict]:
+    """One item for each overruling claimed by the table, and one for each control."""
+    passages = Passages(raw, clean)
     items = []
     for e in entries:
-        others = later_opinions(e.cite, decided.get(e.case_id, date(e.year, 12, 31)))
-        others = [opinion for opinion in others if opinion.case_id not in e.by]
-        # Passages from other cases too, as controls have, so that the two look alike.
-        extra = reading.excerpts(others, e.cite, e.name, 2, mentions=False)
-        for later in e.by:
-            found = reading.excerpts(opinions.get(later, []), e.cite, e.name, 3, mentions=True)
-            found = [*found[: 4 - len(extra)], *extra] if found else []
-            items.append(item("overruled", e.case_id, e.cite, e.name, e.year, found))
-            items[-1]["claimed_by"] = later
+        about = {"kind": "overruled", "case_id": e.case_id, "cite": e.cite, "name": e.name}
+        for by in e.by:
+            shown = passages.show(passages.overruled(e, by, 4))
+            items.append({**about, "year": e.year, "claimed_by": by, "excerpts": shown})
     for pair in pairs:
-        cite, name, when = (x[pair.control] for x in (cites, names, decided))
-        found = reading.excerpts(later_opinions(cite, when), cite, name, 4, mentions=False)
-        items.append(item("control", pair.control, cite, name, when.year, found))
+        about = {"kind": "control", "case_id": pair.control, "cite": passages.cites[pair.control]}
+        about |= {"name": passages.names[pair.control], "year": passages.decided[pair.control].year}
+        items.append({**about, "excerpts": passages.show(passages.control(pair.control, 4))})
     return items
 
 
-def _write_packets(folder: Path, items: list[dict]) -> int:
+def deeper(data: Path, folder: Path) -> dict:
+    """Gather more passages for the items that two readings did not settle."""
+    entries = {
+        r["case_id"]: key.Overruled(
+            **{k: tuple(v) if isinstance(v, list) else v for k, v in r.items()}
+        )
+        for r in _records(folder / "overruled.jsonl")
+    }
+    passages = Passages(data / "raw", data / "clean")
+    items = []
+    for item in _records(folder / "look_again.jsonl"):
+        if item["kind"] == "overruled":
+            found = passages.overruled(entries[item["case_id"]], item["claimed_by"], DEEPER)
+        else:
+            found = passages.control(item["case_id"], DEEPER)
+        about = {k: v for k, v in item.items() if k not in ("readings", "problems")}
+        items.append({**about, "excerpts": passages.show(found)})
+    _write(folder / "deeper_items.jsonl", items)
+    more = sum(len(i["excerpts"]) for i in items)
+    return {
+        "items": len(items),
+        "passages": more,
+        "packets": _write_packets(folder / "deeper", items, DEEPER_PACKET),
+    }
+
+
+def _write_packets(folder: Path, items: list[dict], size: int = PACKET) -> int:
     """Plain text for the readers, without anything that gives the expected answer away."""
     folder.mkdir(exist_ok=True)
     for old in folder.glob("packet_*.txt"):
         old.unlink()
-    packets = [items[i : i + PACKET] for i in range(0, len(items), PACKET)]
+    packets = [items[i : i + size] for i in range(0, len(items), size)]
     for number, packet in enumerate(packets, 1):
         lines = []
         for item in packet:
             lines.append(f"=== ITEM {item['item']}")
             lines.append(f"EARLIER CASE: {item['name']}, {item['cite']} ({item['year']})")
-            for letter, x in zip("ABCD", item["excerpts"], strict=False):
+            for letter, x in zip(ascii_uppercase, item["excerpts"], strict=False):
                 lines.append(f"--- {letter}. {x['later_case']} ({x['decided']}), {x['opinion']}")
                 lines.append(x["text"])
             lines.append("")
