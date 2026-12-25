@@ -4,9 +4,13 @@ Overruled cases and controls are mixed, and nothing in an item says which it is.
 """
 
 import re
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import cache
 
+from . import cites
 from .language import _NOT_PRECEDENT, _WORDS, find
 
 COURT = {"majority", "plurality", "combined_unsplit", "unknown"}
@@ -17,7 +21,7 @@ _SOFTER = re.compile(  # wording that can signal an overruling without saying so
     r"|cannot (?:stand|be)|no longer|withdraw\w*|limited to|erosion|eroded|undermin\w*"
     r"|supersed\w*)\b"
 )
-_COMMON = set(
+COMMON = set(
     "united states state commonwealth city county town village board commission commissioner "
     "secretary department railroad railway company corp corporation inc bank national american "
     "insurance association international union the and for new north south east west first "
@@ -45,45 +49,66 @@ class Excerpt:
     text: str
 
 
+@dataclass(frozen=True)
+class _Marks:
+    language: list  # passages with overruling language near a citation
+    cited: dict[str, list[int]]
+    words: list[tuple[int, int]]  # overruling words that are not about a motion
+
+
+@cache
+def _marks(text: str) -> _Marks:
+    """What to look for in an opinion, kept because one opinion can concern many cases."""
+    cited = defaultdict(list)
+    for found in cites.find(text):
+        cited[found.cite].append(found.start)
+    ruled_out = [m.span() for m in _NOT_PRECEDENT.finditer(text)]
+    words = [m.span() for m in _WORDS.finditer(text)]
+    words = [w for w in words if not any(a <= w[0] < b for a, b in ruled_out)]
+    return _Marks(list(find(text)), dict(cited), words)
+
+
 def short_names(name: str) -> list[str]:
     """How later opinions refer to a case: usually by the first party that is not a common name."""
     found = []
     for side in re.split(r"\s+v\.?\s+", name, maxsplit=1):
         words = re.findall(r"[A-Z][\w’'\-]{2,}", side)
-        own = [w for w in words if w.lower() not in _COMMON]
+        own = [w for w in words if w.lower() not in COMMON]
         if own:
             found.append(own[0])
     return found
 
 
 def excerpts(
-    opinions: Iterable[Opinion], cite: str, name: str, limit: int, mentions: bool
+    opinions: Iterable[Opinion], cite: str, name: str, limit: int, mentions: int
 ) -> list[Excerpt]:
     """The passages most likely to show whether these opinions overrule the case.
 
     Passages with overruling language come first, and the Court's own opinion before others.
-    With ``mentions``, plain references are used if there is no such passage.
+    An opinion without one can still give up to ``mentions`` plain references.
     """
     found = []
     for opinion in opinions:
-        text = opinion.text
-        spans = [(p.start, p.end, 0) for p in find(text) if p.cite == cite]
+        text, marks = opinion.text, _marks(opinion.text)
+        spans = [(p.start, p.end, 0) for p in marks.language if p.cite == cite]
+        cited = marks.cited.get(cite, [])
         names = [re.escape(n) for n in short_names(name)]
-        named = list(re.finditer(rf"\b(?:{'|'.join(names)})\b", text)) if names else []
-        ruled_out = [m.span() for m in _NOT_PRECEDENT.finditer(text)]
-        for word in _WORDS.finditer(text):
-            if any(a <= word.start() < b for a, b in ruled_out):
-                continue
-            close = [m for m in named if abs(m.start() - word.start()) < 250]
-            if close and (cite_in(text, cite) or len(names) == 1):
-                at = min([word.start(), *(m.start() for m in close)])
-                spans.append((max(0, at - 350), min(len(text), word.end() + 450), 1))
+        named = []
+        if names and (marks.words or not cited):
+            named = [m.start() for m in re.finditer(rf"\b(?:{'|'.join(names)})\b", text)]
+        if named and marks.words and (cited or len(names) == 1 or names_both(name, text)):
+            for word_start, word_end in marks.words:
+                close = named[
+                    bisect_right(named, word_start - 250) : bisect_left(named, word_start + 250)
+                ]
+                if close:
+                    at = min(word_start, close[0])
+                    spans.append((max(0, at - 350), min(len(text), word_end + 450), 1))
         if not spans and mentions:
-            cited = [m.start() for m in re.finditer(cite_pattern(cite), text)]
-            places = cited or [m.start() for m in named]
+            places = list(cited or named)
             soft = [w.start() for w in _SOFTER.finditer(text)] if places else []
             places.sort(key=lambda at: min((abs(at - w) for w in soft), default=10**9))  # noqa: B023
-            for at in places[:3]:
+            for at in places[:mentions]:
                 spans.append((max(0, at - 500), min(len(text), at + 700), 2))
         for start, end, rank in merge(spans):
             found.append((rank, opinion.kind not in COURT, len(found), opinion, start, end))
@@ -97,19 +122,42 @@ def excerpts(
     ]
 
 
-def cite_pattern(cite: str) -> str:
-    volume, page = re.findall(r"\d+", cite)
-    return rf"\b{volume}\s?U\.\s?S\.,?\s(?:\(?\d+ [A-Z][a-z]+\.?\)?,?\s)?{page}\b"
+def names_both(name: str, text: str) -> bool:
+    """Whether a text names a case by both parties, as in "Alpha Co. v. Beta"."""
+    names = [re.escape(n) for n in short_names(name)]
+    more = r"(?:(?:[A-Z&][\w.,&’'\-]*|of|the|for|and|ex|rel\.|de|la)\s+){0,6}?"  # rest of a name
+    return len(names) == 2 and bool(
+        re.search(rf"\b{names[0]}\b[^;\n]{{0,60}}?\bv\.\s+{more}{names[1]}\b", text)
+    )
 
 
-def cite_in(text: str, cite: str) -> bool:
-    return bool(re.search(cite_pattern(cite), text))
+def names_near_language(text: str, near: int = 250) -> set[str]:
+    """Capitalised words close to overruling language, to find cases named without a citation."""
+    return {
+        name
+        for word in _WORDS.finditer(text)
+        for name in re.findall(
+            r"\b[A-Z][\w’'\-]{2,}", text[max(0, word.start() - near) : word.end() + near]
+        )
+    }
+
+
+def strength(text: str, cite: str, name: str) -> int:
+    """0 if a passage has overruling language near the citation, 1 near the name, or 2."""
+    if any(passage.cite == cite for passage in find(text)):
+        return 0
+    names = "|".join(re.escape(n) for n in short_names(name))
+    named = [m.start() for m in re.finditer(rf"\b(?:{names})\b", text)] if names else []
+    words = [w.start() for w in _WORDS.finditer(text)]
+    return 1 if any(abs(n - w) < 250 for n in named for w in words) else 2
 
 
 def named_otherwise(text: str, cite: str, name: str) -> bool:
     """Whether a text cites the page but never uses the name. It may mean another case."""
     names = short_names(name) or [side for side in re.split(r"\s+v\.?\s+", name) if side]
-    return cite_in(text, cite) and not any(re.search(rf"\b{re.escape(n)}\b", text) for n in names)
+    return bool(cites.places(text, cite)) and not any(
+        re.search(rf"\b{re.escape(n)}\b", text) for n in names
+    )
 
 
 def merge(spans: Sequence[tuple[int, int, int]]) -> list[tuple[int, int, int]]:

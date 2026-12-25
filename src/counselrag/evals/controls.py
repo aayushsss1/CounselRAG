@@ -1,8 +1,8 @@
 """Choose controls: decisions never overruled that otherwise look like the overruled ones.
 
-Each control matches one overruled case on decade, issue area, whether anyone dissented, and
-how often the Court had cited it before the overruling. Without that, a model could tell the
-two kinds apart by age or fame alone.
+Each control matches one overruled case on age, issue area, votes and opinions on each side,
+length, and how often the Court cited it before the overruling and in all. Without that, a
+model could tell the two kinds apart by age, controversy or fame. ``balance.py`` checks it.
 """
 
 import csv
@@ -10,7 +10,7 @@ import io
 import math
 import random
 import zipfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -27,6 +27,7 @@ NOT_CONTROLS = {
     "533 U.S. 431": "challenged after the cutoff (NRSC v. FEC)",
     "494 U.S. 652": "overruled by Citizens United (2010) but missing from the table",
 }
+KEEP = 2.5  # an earlier pair further apart than this is matched again
 HARD_SHARE = 0.4  # the design asks for at least 0.25, and some are lost when they are read
 
 
@@ -35,7 +36,9 @@ class Features:
     case_id: str
     decided: date
     issue_area: str
-    dissent: bool
+    dissent_votes: int
+    opinions: int
+    length: int  # characters in all opinions
     hard: bool  # a later opinion uses overruling language near its citation
 
 
@@ -46,7 +49,7 @@ class Pair:
     as_of: date  # the overruling date, at which citations were compared
     cited: int
     control_cited: int
-    same_issue: bool
+    distance: float
     hard: bool
 
 
@@ -61,37 +64,65 @@ def read_issue_areas(archives: Iterable[Path]) -> dict[str, str]:
     return areas
 
 
+def distance(case: Features, other: Features, when: date, end: date, cited: CitedBefore) -> float:
+    """How different two decisions look. Below about 2 they are hard to tell apart."""
+
+    def ratio(x: float, y: float) -> float:
+        return abs(math.log2((1 + x) / (1 + y)))
+
+    before = ratio(cited.count(case.case_id, when), cited.count(other.case_id, when))
+    in_all = ratio(cited.count(case.case_id, end), cited.count(other.case_id, end))
+    return (
+        (case.issue_area != other.issue_area)
+        + 0.5 * abs(case.dissent_votes - other.dissent_votes)
+        + 0.7 * abs(case.opinions - other.opinions)
+        + 0.5 * ratio(case.length, other.length)
+        + before
+        + in_all
+        + abs(case.decided.year - other.decided.year) / 10
+    )
+
+
+def make_pair(case: Features, other: Features, when: date, end: date, cited: CitedBefore) -> Pair:
+    return Pair(
+        overruled=case.case_id,
+        control=other.case_id,
+        as_of=when,
+        cited=cited.count(case.case_id, when),
+        control_cited=cited.count(other.case_id, when),
+        distance=round(distance(case, other, when, end, cited), 2),
+        hard=other.hard,
+    )
+
+
 def choose(
     overruled: Mapping[str, tuple[Features, date]],
     pool: Iterable[Features],
     cited: CitedBefore,
+    end: date,
     seed: int,
     keep: Iterable[Pair] = (),
+    allowed: Callable[[str, str], bool] = lambda overruled, control: True,
     hard_share: float = HARD_SHARE,
 ) -> list[Pair]:
-    """One control for each overruled case. ``keep`` holds earlier pairs that passed reading."""
+    """One control for each overruled case.
+
+    ``keep`` holds earlier pairs to leave alone. ``allowed`` is asked last, because it reads
+    the passages about a candidate, and that is slow.
+    """
     pairs = {pair.overruled: pair for pair in keep}
     used = {pair.control for pair in pairs.values()} | set(overruled)
     by_decade: dict[int, list[Features]] = {}
     for case in pool:
         if case.case_id not in used:
             by_decade.setdefault(case.decided.year // 10, []).append(case)
-    rng = random.Random(seed)
     order = sorted(overruled)
-    hard = set(rng.sample(order, round(hard_share * len(order))))
-    jitter = {case.case_id: rng.random() for cases in by_decade.values() for case in cases}
-    counts = {i: cited.count(i, when) for i, (_, when) in overruled.items()}
-    for case_id in sorted(order, key=lambda i: (-counts[i], i)):  # famous cases first
+    hard = set(random.Random(seed).sample(order, round(hard_share * len(order))))
+    fame = {i: cited.count(i, when) for i, (_, when) in overruled.items()}
+    for case_id in sorted(order, key=lambda i: (-fame[i], i)):  # famous cases first
         if case_id in pairs:
             continue
         case, when = overruled[case_id]
-
-        def distance(other: Features) -> tuple:
-            theirs = cited.count(other.case_id, when)  # noqa: B023
-            ratio = abs(math.log2((1 + theirs) / (1 + counts[case_id])))  # noqa: B023
-            mismatch = (other.issue_area != case.issue_area) + (other.dissent != case.dissent)  # noqa: B023
-            return (ratio > 1) + mismatch, ratio, jitter[other.case_id]
-
         near = [
             other
             for other in by_decade.get(case.decided.year // 10, [])
@@ -99,17 +130,9 @@ def choose(
         ]
         if case_id in hard:
             near = [other for other in near if other.hard] or near
-        if not near:
-            continue
-        best = min(near, key=distance)
-        used.add(best.case_id)
-        pairs[case_id] = Pair(
-            overruled=case_id,
-            control=best.case_id,
-            as_of=when,
-            cited=counts[case_id],
-            control_cited=cited.count(best.case_id, when),
-            same_issue=best.issue_area == case.issue_area,
-            hard=best.hard,
-        )
+        ranked = sorted((distance(case, o, when, end, cited), o.case_id, o) for o in near)
+        other = next((o for _, _, o in ranked if allowed(case_id, o.case_id)), None)
+        if other:
+            used.add(other.case_id)
+            pairs[case_id] = make_pair(case, other, when, end, cited)
     return [pairs[i] for i in order if i in pairs]

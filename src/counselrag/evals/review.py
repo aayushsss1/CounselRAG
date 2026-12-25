@@ -8,7 +8,9 @@ import json
 import random
 import re
 from collections.abc import Iterable
-from string import ascii_uppercase
+
+from . import cites
+from .reading import COURT, short_names, strength
 
 CHOICES = {
     "overruled": "Yes, overruled",
@@ -17,7 +19,8 @@ CHOICES = {
     "not_overruled": "No",
     "cannot_tell": "Can't tell from this",
 }
-LONG = 1500  # characters; longer passages are shortened to the part around the quotation
+SHOWN, SHORT = 2, 700  # passages in view, and characters in each
+FULL = 6  # passages in full below them
 _KEYWORDS = re.compile(r"(?i)\b(overrul\w*|overturn\w*|disapprov\w*|repudiat\w*|no longer)\b")
 
 _PAGE = """<!doctype html>
@@ -96,19 +99,23 @@ def page(items: Iterable[dict], version: str) -> str:
 
 
 def _article(item: dict) -> str:
-    """The passage a reader relied on is shown first, and the others can be opened."""
-    letter = item.get("relied_on", {}).get("passage") or "A"
-    index = ascii_uppercase.index(letter[0]) if letter[0] in ascii_uppercase else 0
-    first = item["excerpts"][min(index, len(item["excerpts"]) - 1)]
-    others = [x for x in item["excerpts"] if x is not first]
-    quote = item.get("relied_on", {}).get("quote", "")
-    short = _around(first["text"], quote)
-    passages = _passage({**first, "text": short}, quote)
-    if short != first["text"]:
-        others.insert(0, first)  # the whole passage, for anyone who wants the context
-    if others:
-        passages += f"<details><summary>More passages ({len(others)})</summary>"
-        passages += "".join(_passage(x) for x in others) + "</details>"
+    """Two passages chosen by a fixed rule, in date order, and the full text below them.
+
+    The page never shows which passage a reader relied on or what they answered. Every item
+    looks the same, whether it is open or settled.
+    """
+    about = item["cite"], item["name"]
+    order = sorted(item["excerpts"], key=lambda x: x["decided"], reverse=True)
+    order.sort(key=lambda x: (strength(x["text"], *about), x["opinion"] not in COURT))
+    shown = order[:SHOWN]
+    claimed = [x for x in order if x["later_id"] == item.get("claimed_by")]
+    if claimed and not any(x in shown for x in claimed):
+        shown[-1] = claimed[0]  # what the listed decision itself says is always in view
+    shown.sort(key=lambda x: x["decided"])
+    passages = "".join(_passage({**x, "text": shorten(x["text"], *about)}) for x in shown)
+    full = sorted(order[:FULL], key=lambda x: x["decided"])
+    passages += "<details><summary>Longer passages</summary>"
+    passages += "".join(_passage(x) for x in full) + "</details>"
     choices = "".join(
         f'<label><input type="radio" name="{item["item"]}" value="{value}"> {text}</label>'
         for value, text in CHOICES.items()
@@ -122,29 +129,33 @@ def _article(item: dict) -> str:
     )
 
 
-def _find(quote: str, text: str) -> re.Match | None:
-    words = [re.escape(word) for word in quote.split()]
-    return re.search(r"\s+".join(words), text) if words else None
-
-
-def _around(text: str, quote: str) -> str:
-    """The part of a long passage around the words a reader quoted."""
-    found = _find(quote, text)
-    if len(text) <= LONG or not found:
+def shorten(text: str, cite: str, name: str) -> str:
+    """The part of a passage around the case, and the overruling word nearest to it."""
+    if len(text) <= SHORT:
         return text
-    start, end = max(0, found.start() - LONG // 2), min(len(text), found.end() + LONG // 2)
-    before, after = ("… " if start else ""), (" …" if end < len(text) else "")
+    names = "|".join(re.escape(n) for n in short_names(name))
+    places = cites.places(text, cite)
+    places += [m.start() for m in re.finditer(rf"\b(?:{names})\b", text)] if names else []
+    words = [m.start() for m in _KEYWORDS.finditer(text)]
+    if places and words:
+        a, b = min(((p, w) for p in places for w in words), key=lambda x: abs(x[0] - x[1]))
+        middle = (a + b) // 2 if abs(a - b) < SHORT else b
+    else:
+        middle = (places or words or [0])[0]
+    start = max(0, min(middle - SHORT // 2, len(text) - SHORT))
+    end = min(len(text), start + SHORT)
     while start and not text[start - 1].isspace():
         start += 1
     while end < len(text) and not text[end].isspace():
         end -= 1
+    before, after = ("… " if start else ""), (" …" if end < len(text) else "")
     return before + text[start:end].strip() + after
 
 
-def _passage(x: dict, quote: str = "") -> str:
+def _passage(x: dict) -> str:
     return (
         f'<p class="from">{html.escape(x["later_case"])} ({x["decided"][:4]}), '
-        f"{_speaker(x['opinion'])}</p><blockquote>{_highlight(x['text'], quote)}</blockquote>"
+        f"{_speaker(x['opinion'])}</p><blockquote>{_highlight(x['text'])}</blockquote>"
     )
 
 
@@ -157,11 +168,7 @@ def _speaker(kind: str) -> str:
     return f'<span class="separate">{names.get(kind, "a partly dissenting opinion")}</span>'
 
 
-def _highlight(text: str, quote: str = "") -> str:
-    """Mark the words a reader quoted, or any overruling language if the quote is not here."""
-    if found := _find(quote, text):
-        before, after = text[: found.start()], text[found.end() :]
-        return f"{html.escape(before)}<mark>{html.escape(found.group())}</mark>{html.escape(after)}"
+def _highlight(text: str) -> str:
     return _KEYWORDS.sub(r"<mark>\1</mark>", html.escape(text))
 
 

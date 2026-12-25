@@ -46,8 +46,9 @@ class Finder:
     """Looks up a listed decision by citation, or by docket number and name if it has none."""
 
     def __init__(self, cases: Iterable[Case]):
+        self.cases = list(cases)
         self.by_cite, self.by_docket = defaultdict(list), defaultdict(list)
-        for case in cases:
+        for case in self.cases:
             if key := cite_key(case.cite):
                 self.by_cite[key].append(case)
             if case.docket:

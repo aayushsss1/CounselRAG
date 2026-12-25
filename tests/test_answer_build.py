@@ -8,6 +8,7 @@ import pytest
 from counselrag.evals.build import (
     _never_controls,
     _records,
+    _was_read,
     _write_packets,
     compare,
     make_review,
@@ -54,12 +55,12 @@ def test_only_settled_items_are_confirmed(folder):
     yes = {"answer": "overruled", "passage": "A"}
     answer(folder, "A", [
         {"item": "0001", **yes, "quote": "now overrule Alpha"},
-        {"item": "0002", "answer": "cannot_tell"},
+        {"item": "0002", "answer": "not_overruled", "quote": "overrule Gamma"},
         {"item": "0003", **yes, "quote": "words that are not there"},
     ])  # fmt: skip
     answer(folder, "B", [
         {"item": "0001", **yes, "quote": "overrule Alpha v. Beta"},
-        {"item": "0002", "answer": "cannot_tell"},
+        {"item": "0002", "answer": "not_overruled", "quote": "overrule Gamma"},
         {"item": "0003", **yes, "quote": "overrule Eta"},
     ])  # fmt: skip
     totals = compare(folder)
@@ -91,6 +92,28 @@ def test_listed_decisions_can_never_be_controls_even_after_the_cutoff():
     ]
     row = Row(listed[0], (listed[1],))
     assert _never_controls([row], Finder(cases)) == {"old", "overruler", "chevron"}
+
+
+def test_a_second_decision_in_a_listed_dispute_is_not_a_control():
+    cases = [
+        Case("listed", "Alpha v. Board of Education", date(1950, 1, 1), "800 U.S. 1"),
+        Case("again", "Board of Education v. Alpha", date(1951, 1, 1), "801 U.S. 1"),
+        Case("much-later", "Alpha v. Board of Education", date(1980, 1, 1), "802 U.S. 1"),
+        Case("other", "Gamma v. Board of Education", date(1950, 1, 1), "803 U.S. 1"),
+    ]
+    row = Row(Listed("Eta v. Theta", "804 U.S. 1", 1960), (Listed("", "800 U.S. 1", 1950),))
+    assert _never_controls([row], Finder(cases)) == {"listed", "again"}
+
+
+def test_a_control_is_read_again_only_if_there_is_new_overruling_language():
+    about = {"cite": "800 U.S. 1", "name": "Alpha v. Beta"}
+    seen = {"text": "Alpha v. Beta, 800 U.S. 1, was not overruled."}
+    plain = {"text": "See Alpha v. Beta, 800 U.S. 1."}
+    new = {"text": "Alpha v. Beta, 800 U.S. 1, has been overruled."}
+    before = {**about, "excerpts": [seen]}
+    assert _was_read({**about, "excerpts": [seen, plain]}, before)
+    assert not _was_read({**about, "excerpts": [seen, new]}, before)
+    assert not _was_read({**about, "excerpts": [plain]}, None)
 
 
 def test_doubtful_controls_are_dropped_and_open_items_reach_the_owner(folder):

@@ -15,7 +15,7 @@ Judge **only from the passages**. Do not use what you remember about a case, and
 | `overruled` | The Court says it overrules the earlier case, or a later opinion states as fact that the Court overruled it. |
 | `overruled_in_part` | The same, but only for part of the earlier case ("to the extent that", "in that respect", "insofar as"). |
 | `rejected_without_saying_so` | The Court clearly refuses to follow the earlier case or its rule any longer, without the word "overrule" or a plain equivalent. |
-| `not_overruled` | The passages discuss, distinguish, limit, criticise or follow the earlier case, or refuse to overrule it. |
+| `not_overruled` | The passages cite, discuss, distinguish, limit, criticise or follow the earlier case, or refuse to overrule it. Simply citing it as good authority is enough. |
 | `cannot_tell` | The passages do not settle it. This is a good answer when it is true. |
 
 ## Take care

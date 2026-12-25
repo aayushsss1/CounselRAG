@@ -4,10 +4,11 @@
 2. ``compare`` checks what two readers wrote and lists the items that need a closer look.
 3. ``deeper`` gathers more passages for those.
 4. ``settle`` turns the readings into labels and drops doubtful controls.
-5. ``replace`` finds new controls for the dropped ones. They are read and settled as before.
-6. ``widen`` shows more of the overruling decision for items that are still open.
-7. ``review`` makes the page on which the owner decides what is left.
-8. ``seal`` applies the owner's answers, fixes the split and publishes a fingerprint.
+5. ``replace`` finds new controls for dropped ones and poor matches, to be read as before.
+6. ``balance`` checks that metadata does not give the labels away.
+7. ``widen`` shows more of the overruling decision for items that are still open.
+8. ``review`` makes the page on which the owner decides what is left.
+9. ``seal`` applies the owner's answers, fixes the split and publishes a fingerprint.
 
 Every step prints totals only, because whoever runs it may also work on the extractor being
 tested.
@@ -28,13 +29,27 @@ import duckdb
 
 from ..ingest.fetch import download
 from ..ingest.sources import CUTOFF
-from . import answers, citations, controls, key, language, reading, review, seal, table
+from . import (
+    answers,
+    balance,
+    citations,
+    cites,
+    controls,
+    key,
+    language,
+    reading,
+    review,
+    seal,
+    table,
+)
 
 LINKS = "supreme_court_citations.parquet"
 DEV_GROUPS = 60
 PACKET = 40  # items in one packet
 SPOT_CHECKS = 50
 EXCLUDED = "excluded_controls.jsonl"
+PASSAGES = 4  # shown for each item in the first reading
+REPEATS = 0.15  # settled items hidden among new ones, so that a packet is not all controls
 WIDER = 1800  # extra characters on each side
 DEEPER, DEEPER_PACKET = 10, 20  # passages for each doubtful item, and items in those packets
 
@@ -71,6 +86,7 @@ STEPS = {
     "deeper": lambda args: deeper(args.data, args.key),
     "settle": lambda args: settle(args.key, args.drop_doubtful),
     "replace": lambda args: replace_controls(args.data, args.key),
+    "balance": lambda args: check_balance(args.data, args.key),
     "widen": lambda args: widen(args.data, args.key),
     "review": lambda args: make_review(args.key),
     "seal": lambda args: seal_key(args),
@@ -101,11 +117,11 @@ def load_cases(raw: Path, clean: Path) -> list[key.Case]:
         """).fetchall()
     ]
     held = {key.cite_key(case.cite) for case in cases}
-    for number, name, decided, cites in duckdb.sql(f"""
+    for number, name, decided, printed in duckdb.sql(f"""
         select id, case_name, date_filed, citations from '{raw}/scotus_*.parquet'
         where date_filed is not null and citations is not null order by id
     """).fetchall():
-        for cite in cites:
+        for cite in printed:
             if re.match(r"\d+ U\. ?S\. \d+$", cite) and key.cite_key(cite) not in held:
                 cases.append(key.Case(f"cl:{number}", name or "", decided, cite))
                 break
@@ -118,10 +134,27 @@ def _table(raw: Path, clean: Path) -> tuple[list[table.Row], key.Finder]:
 
 
 def _never_controls(rows: list[table.Row], finder: key.Finder) -> set[str]:
-    """Every decision the table names on either side, at any date, and a few it lacks."""
+    """Every decision the table names on either side, at any date, and a few it lacks.
+
+    A listed case can have a second decision in the same dispute, which fell with it.
+    """
     listed = [item for row in rows for item in (row.overruling, *row.overruled)]
     listed += [table.Listed("", cite, 0) for cite in controls.NOT_CONTROLS]
-    return {case.case_id for item in listed if (case := finder.find(item))}
+    never = {case.case_id: case for item in listed if (case := finder.find(item))}
+    decided = defaultdict(list)
+    for case in never.values():
+        decided[_parties(case.name)].append(case.decided.year)
+    return set(never) | {
+        case.case_id
+        for case in finder.cases
+        if any(abs(case.decided.year - year) <= 5 for year in decided.get(_parties(case.name), ()))
+    }
+
+
+def _parties(name: str) -> frozenset[str]:
+    """The names in a case, in any order. Common words count only if there are no others."""
+    words = {w.lower() for w in re.findall(r"[^\W\d_]{3,}", name)}
+    return frozenset(words - reading.COMMON or words)
 
 
 def draft(data: Path, folder: Path, seen_cites: list[Path], seen_text: list[Path]) -> dict:
@@ -133,8 +166,10 @@ def draft(data: Path, folder: Path, seen_cites: list[Path], seen_text: list[Path
     entries = key.build_entries(rows, finder, date.fromisoformat(CUTOFF))
     seen = key.seen_groups(entries, *_seen(seen_cites, seen_text))
     entries = key.divide(entries, seen, DEV_GROUPS, seed)
-    pairs = _choose_controls(raw, clean, entries, _never_controls(rows, finder), seed)
-    items = _items(raw, clean, entries, pairs)
+    passages = Passages(raw, clean)
+    never = _never_controls(rows, finder)
+    pairs = _choose_controls(raw, clean, entries, never, seed, passages)
+    items = _items(passages, entries, pairs)
     random.Random(seed).shuffle(items)
     for number, item in enumerate(items, 1):
         item["item"] = f"{number:04d}"
@@ -231,12 +266,12 @@ def settle(folder: Path, drop_doubtful: bool = False) -> dict:
     status, totals = [], Counter()
     for item in _records(folder / "items.jsonl"):
         number = item["item"]
-        if item["kind"] == "control" and item["case_id"] in dropped:
+        if "repeat_of" in item:
+            result = "repeat"
+        elif item["kind"] == "control" and item["case_id"] in dropped:
             result = "excluded"
         elif not item["excerpts"]:
-            # No later opinion says anything about overruling a control. An overruled case
-            # without any passage rests on the table alone, so it is left out.
-            result = "settled" if item["kind"] == "control" else "no passage"
+            result = "no passage"  # the label would rest on a list alone, and nobody could check
         elif number not in a or number not in b:
             result = "not read yet"
         else:
@@ -252,6 +287,12 @@ def settle(folder: Path, drop_doubtful: bool = False) -> dict:
             result = answers.settle(item["kind"], a[number], b[number], third, clear)
             if drop_doubtful and result == "third reading" and item["kind"] == "control":
                 result = "excluded"
+            if result == "settled" and item["kind"] == "overruled":
+                source = third_items.get(number, item)
+                said = [(a[number], item), (b[number], item)]
+                said += [(c[number], source)] if number in c else []
+                if not answers.well_supported(said):
+                    result = "owner"
             if result == "excluded":
                 readers = zip("ABC", (a, b, c), strict=True)
                 said = {r: x[number].answer for r, x in readers if number in x}
@@ -264,29 +305,105 @@ def settle(folder: Path, drop_doubtful: bool = False) -> dict:
 
 
 def replace_controls(data: Path, folder: Path) -> dict:
-    """Choose new controls for the dropped ones, and add a packet with their passages."""
+    """Match again where a control was dropped or is a poor match, and list what to read.
+
+    Every control must have been read with the passages the current search finds. Settled
+    items are hidden among the new ones, because a packet of controls only would show the
+    readers what to expect. Reading them again also shows how steady the readers are.
+    """
     raw, clean = data / "raw", data / "clean"
     dropped = {r["case_id"] for r in _records(folder / EXCLUDED)}
-    never = _never_controls(*_table(raw, clean))
-    pairs = [
-        controls.Pair(**{**r, "as_of": date.fromisoformat(r["as_of"])})
+    never = _never_controls(*_table(raw, clean)) | dropped
+    entries, passages = _entries(folder), Passages(raw, clean)
+    earlier = [
+        (r["overruled"], r["control"])
         for r in _records(folder / "controls.jsonl")
+        if r["control"] not in never
     ]
-    keep = [pair for pair in pairs if pair.control not in dropped]
-    entries = _entries(folder)
-    pairs = _choose_controls(raw, clean, entries, never | dropped, _seed(folder), keep)
-    new = [pair for pair in pairs if pair not in keep]
+    pairs = _choose_controls(raw, clean, entries, never, _seed(folder), passages, earlier)
+    current = {pair.control for pair in pairs}
     items = _records(folder / "items.jsonl")
-    added = _items(raw, clean, [], new)
-    for number, item in enumerate(added, len(items) + 1):
+    old = {i["case_id"]: i for i in items if i["kind"] == "control" and i["excerpts"]}
+    added = []
+    for item in _items(passages, [], pairs):
+        if not _was_read(item, old.get(item["case_id"])):
+            added.append(item)
+    unread = {item["case_id"] for item in added}
+    for item in _items(passages, entries, []):
+        before = [i for i in items if i["case_id"] == item["case_id"] and "claimed_by" in i]
+        if item["excerpts"] and not any(
+            i["excerpts"] for i in before if i["claimed_by"] == item["claimed_by"]
+        ):
+            added.append(item)  # the search used to find nothing
+            unread.add(item["case_id"])
+    kept = [
+        i
+        for i in items
+        if (i["case_id"] in current - unread or i["case_id"] in dropped)
+        or (i["kind"] == "overruled" and (i["excerpts"] or i["case_id"] not in unread))
+    ]
+    rng = random.Random(len(items))
+    settled = {r["item"] for r in _records(folder / "status.jsonl") if r["status"] == "settled"}
+    again = [i for i in kept if i["item"] in settled and i["kind"] == "overruled"]
+    for item in rng.sample(again, min(len(again), round(REPEATS * len(added)))):
+        added.append({**item, "repeat_of": item["item"]})
+    rng.shuffle(added)
+    used = {int(i["item"]) for i in items}
+    used |= {int(number) for reader in _readings(folder) for number in reader}
+    for number, item in enumerate(added, max(used, default=0) + 1):
         item["item"] = f"{number:04d}"
     _write(folder / "controls.jsonl", [asdict(p) for p in pairs])
-    _write(folder / "items.jsonl", items + added)
-    to_read = [item for item in added if item["excerpts"]]
-    number = len(list((folder / "packets").glob("packet_*.txt"))) + 1
-    if to_read:
-        _write_packets(folder / "packets", to_read, first=number)
-    return {"replaced": len(new), "to read": len(to_read), "packet": number if to_read else None}
+    _write(folder / "items.jsonl", kept + added)
+    first = len(list((folder / "packets").glob("packet_*.txt"))) + 1
+    packets = _write_packets(folder / "packets", added, first=first) if added else 0
+    return {
+        "controls": len(pairs),
+        "kept": len(set(earlier) & {(p.overruled, p.control) for p in pairs}),
+        "with overruling language": sum(p.hard for p in pairs),
+        "to read": dict(Counter("repeat" if "repeat_of" in i else i["kind"] for i in added)),
+        "packets": [first + i for i in range(packets)],
+    }
+
+
+def _was_read(item: dict, before: dict | None) -> bool:
+    """Whether a reader has already seen every passage here that has overruling language."""
+    if before is None:
+        return False
+    seen = {x["text"] for x in before["excerpts"]}
+    about = item["cite"], item["name"]
+    return all(
+        x["text"] in seen or reading.strength(x["text"], *about) == 2 for x in item["excerpts"]
+    )
+
+
+def check_balance(data: Path, folder: Path) -> dict:
+    """How often a simple classifier can tell overruled cases from controls by metadata."""
+    raw, clean = data / "raw", data / "clean"
+    features, cited = _features(raw, clean), _cited(raw, clean)
+    names = dict(duckdb.sql(f"select scdb_id, name from '{clean}/cases.parquet'").fetchall())
+    entries = {e.case_id: e for e in _entries(folder)}
+    end, rows, parts = date.fromisoformat(CUTOFF), [], []
+    for pair in _records(folder / "controls.jsonl"):
+        entry = entries[pair["overruled"]]
+        when = date.fromisoformat(pair["as_of"])
+        for case_id, label in ((entry.case_id, True), (pair["control"], False)):
+            x = features[case_id]
+            found = balance.features(
+                names[case_id], x.decided.year, x.issue_area, x.dissent_votes, x.opinions,
+                x.length, cited.count(case_id, when), cited.count(case_id, end),
+            )  # fmt: skip
+            rows.append((found, label, entry.group))
+            parts.append(entry.part)
+    test = [row for row, part in zip(rows, parts, strict=True) if part == "test"]
+    result = {
+        name: sum(balance.accuracy(chosen, seed=seed) for seed in range(3)) / 3
+        for name, chosen in (("all", rows), ("test", test))
+    }
+    return {
+        "accuracy": {k: round(v, 3) for k, v in result.items()},
+        "limit": balance.LIMIT,
+        "passed": max(result.values()) <= balance.LIMIT,
+    }
 
 
 def make_review(folder: Path) -> dict:
@@ -295,11 +412,7 @@ def make_review(folder: Path) -> dict:
     if waiting := sum(s in ("not read yet", "third reading") for s in status.values()):
         raise SystemExit(f"{waiting} items still have to be read.")
     items = {i["item"]: i for i in _records(folder / "items.jsonl") if i["excerpts"]}
-    first, _, third = _readings(folder)
-    for number, item in _third_items(folder).items():
-        items[number] = {**item, "relied_on": asdict(third[number])}
-    for number, item in items.items():
-        item.setdefault("relied_on", asdict(first[number]))
+    items |= {n: i for n, i in _third_items(folder).items() if n in items}
     still_open = [i for n, i in items.items() if status[n] == "owner"]
     settled = [i for n, i in items.items() if status[n] == "settled"]
     chosen = review.pick(still_open, settled, SPOT_CHECKS, _seed(folder))
@@ -321,13 +434,12 @@ def seal_key(args) -> dict:
     folder, raw, clean = args.key, args.data / "raw", args.data / "clean"
     if not args.owner:
         raise SystemExit("Give the answers saved from the review page with --owner.")
+    if not args.seen_cites or not args.seen_text:
+        raise SystemExit("List what has been seen, with --seen-cites and --seen-text.")
     owner = review.read_answers(args.owner.read_text("utf-8"))
     items = _records(folder / "items.jsonl")
     status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
     labels, checks = seal.final_labels(items, status, owner)
-    entries = seal.divide_again(
-        _entries(folder), *_seen(args.seen_cites, args.seen_text), DEV_GROUPS, _seed(folder)
-    )
     about = {
         case_id: {"cite": cite or "", "name": name, "year": when.year}
         for case_id, cite, name, when in duckdb.sql(f"""
@@ -335,13 +447,19 @@ def seal_key(args) -> dict:
             from '{clean}/cases.parquet' k join '{raw}/scotus_*.parquet' r on r.id = k.row_id
         """).fetchall()
     }
-    found = seal.records(entries, _records(folder / "controls.jsonl"), labels, about)
+    pairs = _records(folder / "controls.jsonl")
+    entries = seal.divide_again(
+        _entries(folder),
+        [{**about[pair["control"]], "overruled": pair["overruled"]} for pair in pairs],
+        *_seen(args.seen_cites, args.seen_text),
+    )
+    found = seal.records(entries, pairs, labels, about)
     a, b, _ = _readings(folder)
     both = [(a[n], b[n]) for n in sorted(a.keys() & b.keys())]
     extra = {
         "readers": answers.agreement(both),
         "owner_spot_checks": dict(checks),
-        "excluded": dict(Counter(labels.values()))["excluded"],
+        "excluded": sum(label == "excluded" for label in labels.values()),
     }
     return seal.write(found, folder, args.public, extra)
 
@@ -361,14 +479,16 @@ def _seed(folder: Path) -> int:
     return int(path.read_text("utf-8"))
 
 
-def _choose_controls(raw, clean, entries, excluded, seed, keep=()) -> list[controls.Pair]:
+def _features(raw: Path, clean: Path) -> dict[str, controls.Features]:
     areas = controls.read_issue_areas(raw.glob("*.zip"))
     found = duckdb.sql(f"""
-        select scdb_id, decided, coalesce(dissent_votes, 0) > 0, us_cite
-        from '{clean}/cases.parquet'
+        select k.scdb_id, k.decided, k.us_cite, coalesce(k.dissent_votes, 0),
+               count(o.opinion_id), coalesce(sum(length(o.text)), 0)
+        from '{clean}/cases.parquet' k left join '{clean}/opinions.parquet' o using (scdb_id)
+        group by all
     """).fetchall()
-    decided = {case_id: when for case_id, when, _, _ in found}
-    by_cite = {cite: case_id for case_id, _, _, cite in found if cite}
+    decided = {case_id: when for case_id, when, *_ in found}
+    by_cite = {cite: case_id for case_id, _, cite, *_ in found if cite}
     hard = {
         by_cite[passage.cite]
         for case_id, text in duckdb.sql(f"""
@@ -378,18 +498,42 @@ def _choose_controls(raw, clean, entries, excluded, seed, keep=()) -> list[contr
         for passage in language.find(text)
         if passage.cite in by_cite and decided[case_id] > decided[by_cite[passage.cite]]
     }
-    features = {
-        case_id: controls.Features(case_id, when, areas.get(case_id, ""), dissent, case_id in hard)
-        for case_id, when, dissent, _ in found
+    return {
+        i: controls.Features(i, when, areas.get(i, ""), votes, opinions, length, i in hard)
+        for i, when, _, votes, opinions, length in found
     }
+
+
+def _cited(raw: Path, clean: Path) -> citations.CitedBefore:
+    return citations.load(raw, clean / "cases.parquet", raw / LINKS)
+
+
+def _choose_controls(raw, clean, entries, never, seed, passages, earlier=()) -> list[controls.Pair]:
+    features, cited, end = _features(raw, clean), _cited(raw, clean), date.fromisoformat(CUTOFF)
+    decided = {case_id: case.decided for case_id, case in features.items()}
     overruled = {
         e.case_id: (features[e.case_id], _first_overruled(e, decided))
         for e in entries
         if e.case_id in features
     }
-    pool = [case for case_id, case in features.items() if case_id not in excluded]
-    cited = citations.load(raw, clean / "cases.parquet", raw / LINKS)
-    return controls.choose(overruled, pool, cited, seed, keep)
+    part_of = {e.case_id: e.part for e in entries}
+    settles = {
+        part: {by for e in entries if e.part != part for by in e.by} for part in ("dev", "test")
+    }  # the decisions that would give away a case from the other part
+
+    def allowed(case_id: str, control: str) -> bool:
+        """Something to read, and nothing that settles a case from the other part."""
+        found = passages.control(control, PASSAGES)
+        return bool(found) and not any(x.later_case in settles[part_of[case_id]] for x in found)
+
+    keep = []
+    for case_id, control in earlier:
+        case, when = overruled[case_id]
+        pair = controls.make_pair(case, features[control], when, end, cited)
+        if pair.distance <= controls.KEEP and allowed(case_id, control):
+            keep.append(pair)
+    pool = [case for case_id, case in features.items() if case_id not in never]
+    return controls.choose(overruled, pool, cited, end, seed, keep, allowed)
 
 
 def _first_overruled(entry: key.Overruled, decided: dict[str, date]) -> date:
@@ -408,16 +552,25 @@ class Passages:
         """).fetchall():
             self.names[case_id], self.cites[case_id], self.decided[case_id] = name, cite, when
         self.opinions = defaultdict(list)
-        self.citing = defaultdict(set)
+        self.citing = defaultdict(set)  # cases that cite a decision
+        self.naming = defaultdict(set)  # cases with a name near overruling language
+        self._controls = {}
         for case_id, kind, text in duckdb.sql(
             f"select scdb_id, type, text from '{clean}/opinions.parquet' order by opinion_id"
         ).fetchall():
             self.opinions[case_id].append(reading.Opinion(case_id, kind, text))
-            for volume, page in set(re.findall(r"\b(\d{1,3}) ?U\. ?S\.,? (\d{1,4})\b", text)):
-                self.citing[f"{volume} U.S. {page}"].add(case_id)
+            for found in cites.find(text):
+                self.citing[found.cite].add(case_id)
+            for word in reading.names_near_language(text):
+                self.naming[word].add(case_id)
 
-    def later(self, cite: str, after: date, without: tuple = ()) -> list[reading.Opinion]:
-        cases = (i for i in self.citing[cite] if self.decided[i] > after and i not in without)
+    def later(
+        self, cite: str, name: str, after: date, without: tuple = ()
+    ) -> list[reading.Opinion]:
+        cases = set(self.citing.get(cite, ()))
+        if len(names := reading.short_names(name)) == 2:
+            cases |= self.naming.get(names[0], set()) & self.naming.get(names[1], set())
+        cases = (i for i in cases if self.decided[i] > after and i not in without)
         return [
             o for i in sorted(cases, key=lambda i: (self.decided[i], i)) for o in self.opinions[i]
         ]
@@ -425,16 +578,22 @@ class Passages:
     def overruled(self, entry: key.Overruled, by: str, limit: int) -> list[reading.Excerpt]:
         """What the overruling decision says, then other cases, as controls also have."""
         after = self.decided.get(entry.case_id, date(entry.year, 12, 31))
-        others = self.later(entry.cite, after, without=entry.by)
-        extra = reading.excerpts(others, entry.cite, entry.name, limit // 2, mentions=False)
+        others = self.later(entry.cite, entry.name, after, without=entry.by)
+        extra = reading.excerpts(others, entry.cite, entry.name, limit // 2, mentions=0)
         own = self.opinions.get(by, [])
-        found = reading.excerpts(own, entry.cite, entry.name, limit - 1, mentions=True)
+        found = reading.excerpts(own, entry.cite, entry.name, limit - 1, mentions=3)
         return [*found[: limit - len(extra)], *extra] if found else []
 
     def control(self, case_id: str, limit: int) -> list[reading.Excerpt]:
-        cite = self.cites[case_id]
-        later = self.later(cite, self.decided[case_id])
-        return reading.excerpts(later, cite, self.names[case_id], limit, mentions=False)
+        """The latest opinions come first, because they would know of an overruling."""
+        if (case_id, limit) in self._controls:
+            return self._controls[case_id, limit]
+        cite, name = self.cites[case_id], self.names[case_id]
+        later = self.later(cite, name, self.decided[case_id])
+        later.sort(key=lambda o: self.decided[o.case_id], reverse=True)
+        found = reading.excerpts(later, cite, name, limit, mentions=1)
+        self._controls[case_id, limit] = found
+        return found
 
     def show(self, found: list[reading.Excerpt]) -> list[dict]:
         return [
@@ -449,19 +608,18 @@ class Passages:
         ]
 
 
-def _items(raw, clean, entries, pairs) -> list[dict]:
+def _items(passages, entries, pairs) -> list[dict]:
     """One item for each overruling claimed by the table, and one for each control."""
-    passages = Passages(raw, clean)
     items = []
     for e in entries:
         about = {"kind": "overruled", "case_id": e.case_id, "cite": e.cite, "name": e.name}
         for by in e.by:
-            shown = passages.show(passages.overruled(e, by, 4))
+            shown = passages.show(passages.overruled(e, by, PASSAGES))
             items.append({**about, "year": e.year, "claimed_by": by, "excerpts": shown})
     for pair in pairs:
         about = {"kind": "control", "case_id": pair.control, "cite": passages.cites[pair.control]}
         about |= {"name": passages.names[pair.control], "year": passages.decided[pair.control].year}
-        items.append({**about, "excerpts": passages.show(passages.control(pair.control, 4))})
+        items.append({**about, "excerpts": passages.show(passages.control(pair.control, PASSAGES))})
     return items
 
 

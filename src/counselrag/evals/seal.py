@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -15,7 +16,7 @@ def final_labels(
 ) -> tuple[dict[str, str], Counter]:
     """A label for each case, and how often the owner agreed when spot-checking settled items.
 
-    Any case on which the owner and the readers differ becomes "contested". It is published
+    Any case that the owner does not confirm becomes "contested". It is published
     and scored as a separate group, and never counts in the main result.
     """
     found: dict[str, set[str]] = {}
@@ -23,18 +24,23 @@ def final_labels(
     for item in items:
         number, kind = item["item"], item["kind"]
         state = status[number]
+        if state == "repeat":
+            continue
         said = owner.get(number, {}).get("answer")
-        agrees = said and (said in SAYS_OVERRULED) == (kind == "overruled")
+        agrees = said in SAYS_OVERRULED if kind == "overruled" else said == "not_overruled"
         if state == "settled" and said:
-            checks["agreed" if agrees else "differed"] += 1
+            unsure = said == "cannot_tell"
+            checks["agreed" if agrees else "unsure" if unsure else "differed"] += 1
         if state == "settled":
             label = "contested" if said and not agrees else kind
         elif state == "owner":
             if not said:
                 raise ValueError(f"item {number} still needs the owner's answer")
             label = kind if agrees else "contested"
-        else:
+        elif state in ("excluded", "no passage"):
             label = "excluded"
+        else:
+            raise ValueError(f"item {number} is not finished: {state}")
         found.setdefault(item["case_id"], set()).add(label)
     order = ("contested", "overruled", "control", "excluded")
     labels = {}
@@ -51,6 +57,7 @@ def records(
     """The answer key: overruled cases, and controls with the group and part of their match."""
     found = []
     by_case = {entry.case_id: entry for entry in entries}
+    paired = {p["overruled"] for p in pairs if labels.get(p["control"]) == "control"}
     for entry in entries:
         label = labels.get(entry.case_id, "excluded")
         if label == "excluded":
@@ -61,6 +68,7 @@ def records(
                 "by": [about.get(i, {}).get("cite") or i.removeprefix("cite:") for i in entry.by],
                 "by_names": list(entry.by_names), "by_years": list(entry.by_years),
                 "in_part": entry.in_part, "group": entry.group, "part": entry.part,
+                "paired": entry.case_id in paired,
             }
         )  # fmt: skip
     for pair in pairs:
@@ -79,11 +87,24 @@ def records(
 
 
 def divide_again(
-    entries: list[key.Overruled], cites: set[str], texts: list[str], dev_groups: int, seed: int
+    entries: list[key.Overruled],
+    controls: list[dict],
+    cites: set[str],
+    texts: list[str],
 ) -> list[key.Overruled]:
-    """Repeat the split at the end, so that cases seen while building the key count as seen."""
-    entries = [replace(entry, part="") for entry in entries]
-    return key.divide(entries, key.seen_groups(entries, cites, texts), dev_groups, seed)
+    """Move groups seen while building the key to development. Nothing ever moves back.
+
+    ``controls`` gives the citation, the name and the matched overruled case of each control.
+    """
+    seen = {entry.group for entry in entries if entry.part == "dev"}
+    seen |= key.seen_groups(entries, cites, texts)
+    text, group = "\n".join(texts), {entry.case_id: entry.group for entry in entries}
+    for control in controls:
+        cite = control["cite"]
+        named = key.is_mentioned(control["name"], text)
+        if named or cite in cites or re.search(rf"\b{re.escape(cite)}\b", text):
+            seen.add(group[control["overruled"]])
+    return [replace(e, part="dev" if e.group in seen else "test") for e in entries]
 
 
 def write(found: list[dict], sealed: Path, public: Path, extra: dict) -> dict:

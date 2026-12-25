@@ -4,7 +4,7 @@ from datetime import date
 import pyarrow.parquet as pq
 import pytest
 
-from counselrag.evals.answers import Answer, agreement, problem, settle, verdict
+from counselrag.evals.answers import Answer, agreement, problem, settle, verdict, well_supported
 from counselrag.evals.citations import CitedBefore, keep_known
 from counselrag.evals.controls import Features, choose
 from counselrag.evals.language import find
@@ -14,6 +14,7 @@ from counselrag.evals.reading import (
     excerpts,
     named_otherwise,
     short_names,
+    strength,
     widen,
 )
 
@@ -102,37 +103,55 @@ def test_citations_are_counted_once_per_decision_and_only_before_the_date():
     assert cited.count("unknown", date(2000, 1, 1)) == 0
 
 
-def test_controls_match_on_decade_issue_dissent_and_citations():
+END = date(2020, 1, 1)
+
+
+def decision(case_id, year=1906, area="1", votes=2, opinions=2, length=9000, hard=True):
+    return Features(case_id, date(year, 1, 1), area, votes, opinions, length, hard)
+
+
+def test_controls_look_like_the_overruled_case_in_every_way_we_measure():
     when = date(1950, 1, 1)
-    old = Features("old", date(1905, 1, 1), "1", True, True)
     pool = [
-        Features("good", date(1907, 1, 1), "1", True, True),
-        Features("other-issue", date(1907, 1, 1), "2", True, True),
-        Features("other-decade", date(1927, 1, 1), "1", True, True),
-        Features("famous", date(1907, 1, 1), "1", True, True),
-        Features("too-late", date(1951, 1, 1), "1", True, True),
+        decision("good", 1907),
+        decision("other-issue", area="2"),
+        decision("other-decade", 1927),
+        decision("famous"),
+        decision("famous-later"),
+        decision("unanimous", votes=0),
+        decision("one-opinion", opinions=1),
+        decision("long", length=90000),
+        decision("too-late", 1951),
     ]
-    famous = [(f"c{i}", date(1920, 1, 1), "famous") for i in range(50)]
-    [pair] = choose({"old": (old, when)}, pool, CitedBefore(famous), seed=1)
-    assert pair.control == "good" and pair.same_issue and pair.hard
+    links = [(f"c{i}", date(1920, 1, 1), "famous") for i in range(50)]
+    links += [(f"d{i}", date(1980, 1, 1), "famous-later") for i in range(50)]
+    [pair] = choose({"old": (decision("old"), when)}, pool, CitedBefore(links), END, seed=1)
+    assert pair.control == "good" and pair.hard and pair.distance < 1
 
 
 def test_controls_are_used_once_and_kept_pairs_stay():
     when = date(1950, 1, 1)
-    overruled = {
-        f"old{i}": (Features(f"old{i}", date(1905, 1, 1), "1", True, False), when) for i in "ab"
-    }
-    pool = [Features(f"new{i}", date(1906, 1, 1), "1", True, False) for i in range(3)]
-    pairs = choose(overruled, pool, CitedBefore([]), seed=1)
+    overruled = {f"old{i}": (decision(f"old{i}"), when) for i in "ab"}
+    pool = [decision(f"new{i}") for i in range(3)]
+    pairs = choose(overruled, pool, CitedBefore([]), END, seed=1)
     assert len({p.control for p in pairs}) == 2
-    again = choose(
-        overruled,
-        [c for c in pool if c.case_id != pairs[1].control],
-        CitedBefore([]),
-        seed=1,
-        keep=[pairs[0]],
-    )
+    left = [c for c in pool if c.case_id != pairs[1].control]
+    again = choose(overruled, left, CitedBefore([]), END, seed=1, keep=[pairs[0]])
     assert again[0] == pairs[0] and again[1].control not in {pairs[0].control, pairs[1].control}
+
+
+def test_a_control_nobody_can_check_is_never_chosen():
+    overruled = {"old": (decision("old"), date(1950, 1, 1))}
+    pool = [decision("near"), decision("next", 1909)]
+    asked = []
+
+    def allowed(case_id, control):
+        asked.append((case_id, control))
+        return control != "near"
+
+    [pair] = choose(overruled, pool, CitedBefore([]), END, seed=1, allowed=allowed)
+    assert pair.control == "next" and asked == [("old", "near"), ("old", "next")]
+    assert choose(overruled, pool, CitedBefore([]), END, seed=1, allowed=lambda *_: False) == []
 
 
 ITEM = {"excerpts": [{"text": "That decision is hereby\noverruled, and “so be it.”"}]}
@@ -156,8 +175,8 @@ def test_one_doubtful_reading_is_enough_to_look_again():
     unsure = Answer("1", "cannot_tell")
     assert verdict("overruled", yes, part) == "confirmed"
     assert verdict("overruled", yes, unsure) == verdict("overruled", no, no) == "look again"
-    assert verdict("control", no, unsure) == "confirmed"
-    assert verdict("control", no, part) == "look again"
+    assert verdict("control", no, no) == "confirmed"
+    assert verdict("control", no, unsure) == verdict("control", no, part) == "look again"
 
 
 def test_agreement_corrects_for_chance():
@@ -174,8 +193,9 @@ def test_agreement_corrects_for_chance():
         ("overruled", "overruled", "not_overruled", "overruled", "settled"),
         ("overruled", "cannot_tell", "not_overruled", "overruled", "owner"),
         ("overruled", "overruled", "not_overruled", "cannot_tell", "owner"),
-        ("control", "not_overruled", "cannot_tell", None, "settled"),
-        ("control", "overruled", "not_overruled", "not_overruled", "settled"),
+        ("control", "not_overruled", "cannot_tell", None, "third reading"),
+        ("control", "not_overruled", "cannot_tell", "not_overruled", "settled"),
+        ("control", "overruled", "not_overruled", "not_overruled", "excluded"),
         ("control", "overruled", "not_overruled", "cannot_tell", "excluded"),
         ("control", "overruled", "overruled", "not_overruled", "excluded"),
     ],
@@ -187,3 +207,31 @@ def test_three_readings_become_a_label(kind, a, b, c, expected):
 def test_a_wrong_quotation_always_needs_a_third_reading():
     yes = Answer("1", "overruled")
     assert settle("overruled", yes, yes, None, clear=False) == "third reading"
+
+
+@pytest.mark.parametrize(
+    ("answers", "opinion", "later_id", "expected"),
+    [
+        (("rejected_without_saying_so",) * 2, "majority", "new", True),
+        (("rejected_without_saying_so",) * 2, "dissent", "new", False),
+        (("rejected_without_saying_so",) * 2, "dissent", "newer", False),
+        (("overruled", "cannot_tell"), "dissent", "new", False),
+        (("overruled", "overruled_in_part"), "dissent", "new", True),
+        (("overruled", "cannot_tell"), "dissent", "newer", True),
+    ],
+)
+def test_hints_in_a_separate_opinion_are_not_enough(answers, opinion, later_id, expected):
+    passage = {"text": "That case is gone.", "opinion": opinion, "later_id": later_id}
+    item = {"claimed_by": "new", "excerpts": [passage]}
+    found = [(Answer("1", x, quote="case is gone"), item) for x in answers]
+    assert well_supported(found) == expected
+
+
+def test_a_case_named_by_both_parties_is_found_without_its_citation():
+    text = "The rule of Alpha Co. v. Beta is no longer the law, and Alpha v. Beta is overruled."
+    named = [Opinion("later", "majority", text)]
+    [found] = excerpts(named, "800 U.S. 1", "Alpha Co. v. Beta", 4, mentions=0)
+    assert "is overruled" in found.text
+    assert strength(found.text, "800 U.S. 1", "Alpha Co. v. Beta") == 1
+    other = [Opinion("later", "majority", "Alpha v. Gamma is overruled. Beta agreed.")]
+    assert excerpts(other, "800 U.S. 1", "Alpha Co. v. Beta", 4, mentions=0) == []

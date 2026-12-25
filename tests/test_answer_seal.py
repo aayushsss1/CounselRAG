@@ -20,22 +20,24 @@ def item(number, kind, case_id):
 def test_the_owner_settles_open_items_and_can_contest_settled_ones():
     items = [item("1", "overruled", "a"), item("2", "overruled", "b"), item("3", "overruled", "c"),
              item("4", "control", "d"), item("5", "control", "e"), item("6", "control", "f"),
+             item("7", "control", "g"), item("8", "overruled", "a"),
              ]  # fmt: skip
     status = {"1": "settled", "2": "owner", "3": "owner", "4": "settled", "5": "settled",
-              "6": "excluded"}  # fmt: skip
+              "6": "excluded", "7": "settled", "8": "repeat"}  # fmt: skip
     owner = {n: {"answer": x} for n, x in {
         "1": "overruled_in_part", "2": "rejected_without_saying_so", "3": "cannot_tell",
-        "4": "overruled",
+        "4": "overruled", "7": "cannot_tell",
     }.items()}  # fmt: skip
     labels, checks = final_labels(items, status, owner)
-    assert labels == {"a": "overruled", "b": "overruled", "c": "contested",
-                      "d": "contested", "e": "control", "f": "excluded"}  # fmt: skip
-    assert checks == {"agreed": 1, "differed": 1}
+    assert labels == {"a": "overruled", "b": "overruled", "c": "contested", "d": "contested",
+                      "e": "control", "f": "excluded", "g": "contested"}  # fmt: skip
+    assert checks == {"agreed": 1, "differed": 1, "unsure": 1}
 
 
-def test_an_open_item_without_an_answer_stops_the_seal():
+@pytest.mark.parametrize("state", ["owner", "not read yet", "third reading"])
+def test_unfinished_items_stop_the_seal(state):
     with pytest.raises(ValueError):
-        final_labels([item("1", "overruled", "a")], {"1": "owner"}, {})
+        final_labels([item("1", "overruled", "a")], {"1": state}, {})
 
 
 def test_one_confirmed_overruling_is_enough():
@@ -60,8 +62,12 @@ def test_controls_follow_their_match_and_leave_with_it():
 
 def test_a_case_seen_late_still_moves_to_development():
     entries = [entry(n, part="test") for n in range(1, 6)]
-    divided = divide_again(entries, {"803 U.S. 1"}, ["as in Old4 v. Case"], 0, seed=1)
-    assert [e.case_id for e in divided if e.part == "dev"] == ["old3", "old4"]
+    entries[0] = entry(1, part="dev")
+    controls = [{"cite": "905 U.S. 1", "name": "Gamma v. Delta", "overruled": "old5"},
+                {"cite": "902 U.S. 1", "name": "Eta v. Theta", "overruled": "old2"}]  # fmt: skip
+    texts = ["as in Old4 v. Case", "see Gamma v. Delta"]
+    divided = divide_again(entries, controls, {"803 U.S. 1"}, texts)
+    assert [e.case_id for e in divided if e.part == "dev"] == ["old1", "old3", "old4", "old5"]
 
 
 def test_the_repository_gets_a_fingerprint_and_no_test_case(tmp_path):

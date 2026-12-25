@@ -283,11 +283,20 @@ The official table is a starting point and not the truth. By its own account it 
 
 So we publish a corrected key in which every change has a quotation and a reason. If more than one decision overruled a case, any of them is accepted. The table lists 276 distinct overruled cases before the cutoff.
 
-**Controls** are decisions for which we found no Supreme Court overruling through July 2020. A candidate is excluded if it was overruled after the cutoff, or if reading the relevant passage shows that the label itself is in doubt. Doubtful cases are found with a separate keyword search and then read. A word match alone is never enough. Every exclusion is logged with a reason and counted. At least a quarter of the controls must have later opinions that use overruling language near the case name, such as "we decline to overrule". Controls are matched to overruled cases on decade, issue area, whether anyone dissented, and citations received *before the overruling date*. Those counts come from CourtListener's citation map, not from our own extraction, so the test set is not shaped by the graph being tested. Only citations by the Supreme Court are counted, because the dates of other courts' opinions are in a 55 GB file. Each control joins its matched case's group for splitting and resampling. Contested cases form a separate group that is scored and reported.
+**Controls** are decisions for which we found no Supreme Court overruling through July 2020.
+
+- **Reading.** Two readers must both answer "not overruled" from passages in later opinions. A decision that no later opinion mentions cannot be a control, because nobody could check it.
+- **Finding the passages.** A separate search, not the extractor, looks for overruling language near the citation, the old reporter citation ("8 Wall. 603" for 75 U.S. 603) or the party names. Where there is none, the readers see the latest mentions.
+- **Left out.** Decisions overruled or openly abandoned after the cutoff, decisions the table names on either side, and a second decision between the same parties within five years of a listed one, because it usually falls with the first. Every control dropped after reading is logged and counted.
+- **Hard cases.** At least a quarter of the controls must have overruling language near a later citation, such as "we decline to overrule".
+- **Matching.** Controls match overruled cases on decade, issue area, dissenting votes, number and length of opinions, and Supreme Court citations, both before the overruling date and in all. Citation counts come from CourtListener's citation map and not from our own extraction, so the graph being tested does not shape the test set. Only the Supreme Court's citations are counted, because the dates of other courts' opinions are in a separate 55 GB file.
+- **Parts.** Each control joins its matched case's group for splitting and resampling. Its passages never come from a decision that settles a case in the other part.
+
+An overruled case is confirmed when two readers see the overruling. If they rely only on hints in a separate opinion, the owner decides. Seven overruled cases are outside SCDB and cannot be matched, so they are scored separately.
 
 **Scope.** In the main score, `overruled` and `overruled_in_part` both count as correct for an overruled case, because the official table marks some partial overrulings as whole. Scope is scored separately.
 
-**No lawyer has checked the labels.** None is available for this release, and the dataset card and every result say so. The substitute is weaker but open to inspection. Two readers judge each passage separately, following [written instructions](READING.md), without being told which cases are supposed to be overruled. A program checks that every quotation is really in the passage. Items they do not settle get a third reading with more passages. The owner decides what is still open and spot-checks about 50 more. The three readers are AI agents (Claude models), and Claude is also a system under test. We disclose that, and publish the quotations so anyone can check them. Review by legally trained readers is the first planned improvement.
+**No lawyer has checked the labels.** None is available for this release, and the dataset card and every result say so. The substitute is weaker but open to inspection. Two readers judge each passage separately, following [written instructions](READING.md), without being told which cases are supposed to be overruled. A program checks that every quotation is really in the passage. Overruled cases they do not settle get a third reading with more passages, and doubtful controls are replaced. The owner decides what is still open and spot-checks about 50 more, on a page that does not show what the readers said or which items are open. If the owner does not confirm a label, including by answering "can't tell", the case is scored separately as contested. The three readers are AI agents (Claude models), and Claude is also a system under test. We disclose that, and publish the quotations so anyone can check them. Review by legally trained readers is the first planned improvement.
 
 **What the readings showed** (measured 2026-12-25, before the owner's review):
 
@@ -315,7 +324,7 @@ So we publish a corrected key in which every change has a quotation and a reason
 
 1. **No answer may come from the same source or extraction step as the graph edge that would answer it.** Shared identifiers, names and dates are allowed and are listed in the dataset card.
 2. **Controls are never screened using the graph's own output.**
-3. **A classifier that sees only case metadata and the question text must score at most 55%** on the overruling set, where 50% is chance. Its score is published.
+3. **A classifier that sees only case metadata and the question text must score at most 55%** on the overruling set, where 50% is chance. Its score is published. `build balance` runs it, tested on groups it has not seen.
 4. **Models are compared only on the same questions and conditions**, with the same corpus, tools and limits.
 5. Every question states its as-of date, normally July 2020, since frontier models know later law.
 6. Every change to a threshold, prompt or label after this version is logged.

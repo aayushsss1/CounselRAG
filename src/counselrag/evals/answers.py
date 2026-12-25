@@ -7,7 +7,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-SAYS_OVERRULED = {"overruled", "overruled_in_part", "rejected_without_saying_so"}
+from .reading import COURT
+
+UNSAID = "rejected_without_saying_so"
+SAYS_OVERRULED = {"overruled", "overruled_in_part", UNSAID}
 ANSWERS = SAYS_OVERRULED | {"not_overruled", "cannot_tell"}
 
 
@@ -55,10 +58,28 @@ def problem(answer: Answer | None, item: Mapping) -> str:
 
 def verdict(kind: str, a: Answer, b: Answer) -> str:
     """Whether two readings settle a label. The readers never knew what was expected."""
-    yes = [x.answer in SAYS_OVERRULED for x in (a, b)]
-    if kind == "overruled":
-        return "confirmed" if all(yes) else "look again"
-    return "look again" if any(yes) else "confirmed"
+    said = {a.answer, b.answer}
+    sure = said <= SAYS_OVERRULED if kind == "overruled" else said == {"not_overruled"}
+    return "confirmed" if sure else "look again"
+
+
+def well_supported(found: list[tuple[Answer, Mapping]]) -> bool:
+    """Whether readings that saw an overruling rest on more than a separate opinion's hints.
+
+    Good support is the Court's own opinion, a statement in a later case, or two readers who
+    found a plain statement in a separate opinion.
+    """
+    plain = 0
+    for answer, item in found:
+        if answer.answer not in SAYS_OVERRULED:
+            continue
+        plain += answer.answer != UNSAID
+        for x in item["excerpts"]:
+            if _plain(answer.quote) in _plain(x["text"]):
+                later = x["later_id"] != item.get("claimed_by") and answer.answer != UNSAID
+                if later or x["opinion"] in COURT:
+                    return True
+    return plain >= 2
 
 
 def agreement(pairs: list[tuple[Answer, Answer]]) -> dict:
@@ -80,9 +101,9 @@ def agreement(pairs: list[tuple[Answer, Answer]]) -> dict:
 def settle(kind: str, a: Answer, b: Answer, c: Answer | None, clear: bool = True) -> str:
     """What becomes of an item: "settled", "owner", "excluded" or "third reading".
 
-    Controls are easy to replace, so any lasting doubt removes one. An overruled case needs
-    two readers who see the overruling. Otherwise the owner decides. ``clear`` is false if a
-    quotation was wrong or the passages use another name for the case.
+    Controls are easy to replace, so one is dropped if any reader saw an overruling. An
+    overruled case needs two readers who see it. Otherwise the owner decides. ``clear`` is
+    false if a quotation was wrong or the passages use another name for the case.
     """
     if clear and verdict(kind, a, b) == "confirmed":
         return "settled"
@@ -90,5 +111,5 @@ def settle(kind: str, a: Answer, b: Answer, c: Answer | None, clear: bool = True
         return "third reading"
     yes = [x.answer in SAYS_OVERRULED for x in (a, b)]
     if kind == "control":
-        return "settled" if c.answer == "not_overruled" and not all(yes) else "excluded"
+        return "settled" if c.answer == "not_overruled" and not any(yes) else "excluded"
     return "settled" if c.answer in SAYS_OVERRULED and any(yes) else "owner"

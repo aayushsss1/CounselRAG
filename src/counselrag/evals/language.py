@@ -8,8 +8,9 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from . import cites
+
 NEAR = 300  # characters on each side of the citation
-_CITE = re.compile(r"\b(\d{1,3})\s?U\.\s?S\.,?\s(?:\(?\d+ [A-Z][a-z]+\.?\)?,?\s)?(\d{1,4})\b")
 _WORDS = re.compile(
     r"(?i)\b(?:overrul\w*|overturn\w*|disapprov\w*|repudiat\w*"
     r"|no longer (?:good law|controlling|the law|binding|viable|authoritative))\b"
@@ -34,15 +35,13 @@ def find(text: str, near: int = NEAR) -> Iterator[Passage]:
     words = [m for m in _WORDS.finditer(text) if not any(a <= m.start() < b for a, b in ruled_out)]
     if not words:
         return
-    for cited in _CITE.finditer(text):
-        close = [
-            w for w in words if w.end() > cited.start() - near and w.start() < cited.end() + near
-        ]
+    for cited in cites.find(text):
+        close = [w for w in words if w.end() > cited.start - near and w.start() < cited.end + near]
         if close:
-            nearest = min(close, key=lambda w: abs(w.start() - cited.start()))
+            nearest = min(close, key=lambda w: abs(w.start() - cited.start))
             yield Passage(
-                cite=f"{cited[1]} U.S. {cited[2]}",
-                start=max(0, min(cited.start(), nearest.start()) - near),
-                end=min(len(text), max(cited.end(), nearest.end()) + near),
+                cite=cited.cite,
+                start=max(0, min(cited.start, nearest.start()) - near),
+                end=min(len(text), max(cited.end, nearest.end()) + near),
                 word=nearest.group().lower(),
             )
