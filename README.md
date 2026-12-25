@@ -4,7 +4,7 @@
 
 CounselRAG is being rebuilt to answer that question with a small language model that runs on a laptop and a knowledge graph of Supreme Court citations. The benchmark behind it measures how much of the gap between a small model and a frontier model the graph can close, and whether the graph helps at all beyond a plain list of overruled cases.
 
-> **Status: early rebuild.** The design is done. The data pipeline, graph, benchmark and demo are not built yet, and there are no results.
+> **Status: early rebuild.** The design is done. The data pipeline works. The graph, benchmark and demo are not built yet, and there are no results.
 
 ## Why this question
 
@@ -32,8 +32,8 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 |---|---|
 | Design, reviewed for engineering and methodology by AI agents | Done |
 | Project skeleton and automated checks | Done |
-| Supreme Court data pipeline | Next |
-| Answer key and test questions | Planned |
+| Supreme Court data pipeline | Done |
+| Answer key and test questions | Next |
 | Citation and overruling extraction | Planned |
 | Graph and tools | Planned |
 | "Check a brief" demo, in the browser | Planned |
@@ -56,6 +56,19 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
 ```
+
+### Building the data
+
+1. Download the case list by hand from the Supreme Court Database: the [modern](https://scdb.la.psu.edu/data/2026-release-01/) and [legacy](https://scdb.la.psu.edu/data/scdb-legacy-07/) files, as CSV organized by Supreme Court citation. Save them as `data/raw/scdb_modern.zip` and `data/raw/scdb_legacy.zip`.
+2. Run the pipeline:
+
+   ```bash
+   python -m counselrag.ingest
+   ```
+
+It checks those two files, downloads the opinions from [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases), and writes two tables to `data/clean`: 28,694 decisions and their opinions. Each opinion is marked as the Court's, a concurrence or a dissent, or as unclear when the text does not say (about 4% of opinions). It downloads about 32 GB, a few files at a time, and keeps about 550 MB.
+
+The Supreme Court Database is free for non-commercial use. It is not covered by this project's licence, and none of its data is in this repository.
 
 ## The original project
 
