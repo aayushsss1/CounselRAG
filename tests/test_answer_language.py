@@ -8,7 +8,14 @@ from counselrag.evals.answers import Answer, agreement, problem, settle, verdict
 from counselrag.evals.citations import CitedBefore, keep_known
 from counselrag.evals.controls import Features, choose
 from counselrag.evals.language import find
-from counselrag.evals.reading import MAX_CHARS, Opinion, excerpts, named_otherwise, short_names
+from counselrag.evals.reading import (
+    MAX_CHARS,
+    Opinion,
+    excerpts,
+    named_otherwise,
+    short_names,
+    widen,
+)
 
 
 def cites(text):
@@ -67,6 +74,12 @@ def test_excerpts_stay_short_and_are_copied_exactly():
     text = "word " * 2000 + "We overrule Alpha v. Beta, 800 U. S. 1. " + "word " * 2000
     [shown] = excerpts([Opinion("x", "majority", text)], "800 U.S. 1", "Alpha v. Beta", 3, True)
     assert shown.text in text and len(shown.text) <= MAX_CHARS + 50
+
+
+def test_wider_passages_keep_whole_paragraphs():
+    text = "first paragraph\nsecond one\nthe passage\nfourth one\nlast paragraph"
+    assert widen(text, "the passage", 18) == "second one\nthe passage\nfourth one"
+    assert widen(text, "the passage", 500) == text
 
 
 def test_only_citations_between_known_opinions_are_kept(tmp_path):

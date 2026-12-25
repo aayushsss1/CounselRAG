@@ -43,3 +43,15 @@ def test_unanswered_items_are_ignored_and_unknown_answers_refused():
     assert list(read_answers(json.dumps(answers))) == ["0001"]
     with pytest.raises(ValueError):
         read_answers('{"0001": {"answer": "maybe"}}')
+
+
+def test_the_passage_a_reader_relied_on_comes_first_with_its_quote_marked():
+    chosen = item("0001")
+    second = {**chosen["excerpts"][0], "text": "We now\nhold that <it> fails."}
+    chosen["excerpts"] = [chosen["excerpts"][0], second]
+    chosen["relied_on"] = {"passage": "B", "quote": "now hold that <it>"}
+    text = page([chosen], "v1")
+    assert "We <mark>now\nhold that &lt;it&gt;</mark> fails." in text
+    assert (
+        text.index("<mark>now") < text.index("More passages (1)") < text.index("overruled</mark>")
+    )

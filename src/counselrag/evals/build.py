@@ -5,7 +5,8 @@
 3. ``deeper`` gathers more passages for those.
 4. ``settle`` turns the readings into labels and drops doubtful controls.
 5. ``replace`` finds new controls for the dropped ones. They are read and settled as before.
-6. ``review`` makes the page on which the owner decides what is left.
+6. ``widen`` shows more of the overruling decision for items that are still open.
+7. ``review`` makes the page on which the owner decides what is left.
 
 Every step prints totals only, because whoever runs it may also work on the extractor being
 tested.
@@ -33,6 +34,7 @@ DEV_GROUPS = 60
 PACKET = 40  # items in one packet
 SPOT_CHECKS = 50
 EXCLUDED = "excluded_controls.jsonl"
+WIDER = 1800  # extra characters on each side
 DEEPER, DEEPER_PACKET = 10, 20  # passages for each doubtful item, and items in those packets
 
 
@@ -61,6 +63,7 @@ STEPS = {
     "deeper": lambda args: deeper(args.data, args.key),
     "settle": lambda args: settle(args.key),
     "replace": lambda args: replace_controls(args.data, args.key),
+    "widen": lambda args: widen(args.data, args.key),
     "review": lambda args: make_review(args.key),
 }
 
@@ -183,14 +186,45 @@ def compare(folder: Path) -> dict:
     }
 
 
+def widen(data: Path, folder: Path) -> dict:
+    """Some decisions name the earlier case only once, far from what they decide about it."""
+    status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
+    passages = Passages(data / "raw", data / "clean")
+    items = []
+    for item in _records(folder / "deeper_items.jsonl"):
+        if status[item["item"]] != "owner":
+            continue
+        shown, end = [], ""
+        for x in item["excerpts"]:
+            if x["later_id"] == item["claimed_by"]:
+                if x["text"][:200] in end:
+                    continue  # already inside the wider passage before it
+                source = next(
+                    o.text for o in passages.opinions[x["later_id"]] if x["text"] in o.text
+                )
+                x = {**x, "text": reading.widen(source, x["text"], WIDER)}
+                end += x["text"]
+            shown.append(x)
+        items.append({**item, "excerpts": shown})
+    _write(folder / "wider_items.jsonl", items)
+    return {"items": len(items), "packets": _write_packets(folder / "wider", items, 15)}
+
+
 def _readings(folder: Path) -> list[dict[str, answers.Answer]]:
-    return [answers.read(folder / "answers" / reader) for reader in "ABC"]
+    """Three readings. A reading of the wider passages (D) takes the place of the third."""
+    a, b, c, d = (answers.read(folder / "answers" / reader) for reader in "ABCD")
+    return [a, b, c | d]
+
+
+def _third_items(folder: Path) -> dict[str, dict]:
+    found = _records(folder / "deeper_items.jsonl") + _records(folder / "wider_items.jsonl")
+    return {item["item"]: item for item in found}
 
 
 def settle(folder: Path) -> dict:
     """Decide what becomes of every item, and log each control that is dropped."""
     dropped = {r["case_id"]: r for r in _records(folder / EXCLUDED)}
-    deeper_items = {i["item"]: i for i in _records(folder / "deeper_items.jsonl")}
+    third_items = _third_items(folder)
     a, b, c = _readings(folder)
     status, totals = [], Counter()
     for item in _records(folder / "items.jsonl"):
@@ -211,7 +245,7 @@ def settle(folder: Path) -> dict:
                 or reading.named_otherwise(shown, item["cite"], item["name"])
             )
             third = c.get(number)
-            if third and answers.problem(third, deeper_items[number]):
+            if third and answers.problem(third, third_items[number]):
                 third = None
             result = answers.settle(item["kind"], a[number], b[number], third, clear)
             if result == "excluded":
@@ -256,7 +290,11 @@ def make_review(folder: Path) -> dict:
     if waiting := sum(s in ("not read yet", "third reading") for s in status.values()):
         raise SystemExit(f"{waiting} items still have to be read.")
     items = {i["item"]: i for i in _records(folder / "items.jsonl") if i["excerpts"]}
-    items |= {i["item"]: i for i in _records(folder / "deeper_items.jsonl")}
+    first, _, third = _readings(folder)
+    for number, item in _third_items(folder).items():
+        items[number] = {**item, "relied_on": asdict(third[number])}
+    for number, item in items.items():
+        item.setdefault("relied_on", asdict(first[number]))
     still_open = [i for n, i in items.items() if status[n] == "owner"]
     settled = [i for n, i in items.items() if status[n] == "settled"]
     chosen = review.pick(still_open, settled, SPOT_CHECKS, _seed(folder))

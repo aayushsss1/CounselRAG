@@ -135,3 +135,14 @@ def clip(text: str, start: int, end: int) -> str:
     while end < len(text) and not text[end].isspace():
         end += 1
     return text[start:end].strip()
+
+
+def widen(text: str, excerpt: str, extra: int) -> str:
+    """The same passage with more of the opinion on each side, cut at paragraph ends."""
+    at = text.index(excerpt)
+    start, end = max(0, at - extra), min(len(text), at + len(excerpt) + extra)
+    if start and 0 <= (cut := text.find("\n", start, at)):
+        start = cut + 1
+    if end < len(text) and (cut := text.rfind("\n", at + len(excerpt), end)) > 0:
+        end = cut
+    return text[start:end].strip()

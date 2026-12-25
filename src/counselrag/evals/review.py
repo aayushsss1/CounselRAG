@@ -8,6 +8,7 @@ import json
 import random
 import re
 from collections.abc import Iterable
+from string import ascii_uppercase
 
 CHOICES = {
     "overruled": "Yes, overruled",
@@ -36,6 +37,7 @@ mark { background: #fde047; color: #111; }
 fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
 label { border: 1px solid var(--line); border-radius: 6px; padding: .4rem .7rem; cursor: pointer; }
 label:has(:checked) { border-color: var(--accent); outline: 1px solid var(--accent); }
+details { margin-bottom: 1rem; } summary { cursor: pointer; }
 textarea { width: 100%; box-sizing: border-box; font: inherit; margin-top: .6rem; }
 button { font: inherit; padding: .4rem .9rem; cursor: pointer; }
 </style></head><body>
@@ -93,11 +95,15 @@ def page(items: Iterable[dict], version: str) -> str:
 
 
 def _article(item: dict) -> str:
-    passages = "".join(
-        f'<p class="from">{html.escape(x["later_case"])} ({x["decided"][:4]}), '
-        f"{_speaker(x['opinion'])}</p><blockquote>{_highlight(x['text'])}</blockquote>"
-        for x in item["excerpts"]
-    )
+    """The passage a reader relied on is shown first, and the others can be opened."""
+    letter = item.get("relied_on", {}).get("passage") or "A"
+    index = ascii_uppercase.index(letter[0]) if letter[0] in ascii_uppercase else 0
+    first = item["excerpts"][min(index, len(item["excerpts"]) - 1)]
+    others = [x for x in item["excerpts"] if x is not first]
+    passages = _passage(first, item.get("relied_on", {}).get("quote", ""))
+    if others:
+        passages += f"<details><summary>More passages ({len(others)})</summary>"
+        passages += "".join(_passage(x) for x in others) + "</details>"
     choices = "".join(
         f'<label><input type="radio" name="{item["item"]}" value="{value}"> {text}</label>'
         for value, text in CHOICES.items()
@@ -111,6 +117,13 @@ def _article(item: dict) -> str:
     )
 
 
+def _passage(x: dict, quote: str = "") -> str:
+    return (
+        f'<p class="from">{html.escape(x["later_case"])} ({x["decided"][:4]}), '
+        f"{_speaker(x['opinion'])}</p><blockquote>{_highlight(x['text'], quote)}</blockquote>"
+    )
+
+
 def _speaker(kind: str) -> str:
     if kind in ("majority", "plurality"):
         return "the Court's opinion" if kind == "majority" else "the leading opinion"
@@ -120,7 +133,13 @@ def _speaker(kind: str) -> str:
     return f'<span class="separate">{names.get(kind, "a partly dissenting opinion")}</span>'
 
 
-def _highlight(text: str) -> str:
+def _highlight(text: str, quote: str = "") -> str:
+    """Mark the words a reader quoted, or any overruling language if the quote is not here."""
+    words = [re.escape(word) for word in quote.split()]
+    found = re.search(r"\s+".join(words), text) if words else None
+    if found:
+        before, after = text[: found.start()], text[found.end() :]
+        return f"{html.escape(before)}<mark>{html.escape(found.group())}</mark>{html.escape(after)}"
     return _KEYWORDS.sub(r"<mark>\1</mark>", html.escape(text))
 
 
