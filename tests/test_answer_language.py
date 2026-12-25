@@ -4,7 +4,7 @@ from datetime import date
 import pyarrow.parquet as pq
 import pytest
 
-from counselrag.evals.answers import Answer, agreement, problem, verdict
+from counselrag.evals.answers import Answer, agreement, problem, settle, verdict
 from counselrag.evals.citations import CitedBefore, keep_known
 from counselrag.evals.controls import Features, choose
 from counselrag.evals.language import find
@@ -151,3 +151,26 @@ def test_agreement_corrects_for_chance():
     yes, no = Answer("1", "overruled"), Answer("1", "not_overruled")
     assert agreement([(yes, yes), (no, no)]) == {"items": 2, "agree": 1.0, "kappa": 1.0}
     assert agreement([(yes, no), (no, yes)])["kappa"] == -1.0
+
+
+@pytest.mark.parametrize(
+    ("kind", "a", "b", "c", "expected"),
+    [
+        ("overruled", "overruled", "overruled_in_part", None, "settled"),
+        ("overruled", "overruled", "not_overruled", None, "third reading"),
+        ("overruled", "overruled", "not_overruled", "overruled", "settled"),
+        ("overruled", "cannot_tell", "not_overruled", "overruled", "owner"),
+        ("overruled", "overruled", "not_overruled", "cannot_tell", "owner"),
+        ("control", "not_overruled", "cannot_tell", None, "settled"),
+        ("control", "overruled", "not_overruled", "not_overruled", "settled"),
+        ("control", "overruled", "not_overruled", "cannot_tell", "excluded"),
+        ("control", "overruled", "overruled", "not_overruled", "excluded"),
+    ],
+)
+def test_three_readings_become_a_label(kind, a, b, c, expected):
+    assert settle(kind, Answer("1", a), Answer("1", b), c and Answer("1", c)) == expected
+
+
+def test_a_wrong_quotation_always_needs_a_third_reading():
+    yes = Answer("1", "overruled")
+    assert settle("overruled", yes, yes, None, clear=False) == "third reading"

@@ -1,9 +1,14 @@
 """Build the answer key in a folder outside the repository: ``python -m counselrag.evals.build``.
 
-``draft`` writes the entries, the controls and the packets to read. ``compare`` checks what
-the two readers wrote and lists the items that need a closer look. ``deeper`` gathers more
-passages for those. All of them print totals only, because whoever runs them may also work
-on the extractor being tested.
+1. ``draft`` writes the entries, the controls and the packets to read.
+2. ``compare`` checks what two readers wrote and lists the items that need a closer look.
+3. ``deeper`` gathers more passages for those.
+4. ``settle`` turns the readings into labels and drops doubtful controls.
+5. ``replace`` finds new controls for the dropped ones. They are read and settled as before.
+6. ``review`` makes the page on which the owner decides what is left.
+
+Every step prints totals only, because whoever runs it may also work on the extractor being
+tested.
 """
 
 import argparse
@@ -21,17 +26,19 @@ import duckdb
 
 from ..ingest.fetch import download
 from ..ingest.sources import CUTOFF
-from . import answers, citations, controls, key, language, reading, table
+from . import answers, citations, controls, key, language, reading, review, table
 
 LINKS = "supreme_court_citations.parquet"
 DEV_GROUPS = 60
 PACKET = 40  # items in one packet
+SPOT_CHECKS = 50
+EXCLUDED = "excluded_controls.jsonl"
 DEEPER, DEEPER_PACKET = 10, 20  # passages for each doubtful item, and items in those packets
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=["draft", "compare", "deeper"])
+    parser.add_argument("step", choices=list(STEPS))
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--key", type=Path, required=True, help="folder outside the repository")
     parser.add_argument("--seen-cites", type=Path, nargs="*", default=[])
@@ -39,17 +46,23 @@ def main() -> None:
     args = parser.parse_args()
     if (args.key / "SEAL.json").exists():
         raise SystemExit("This key is sealed. It cannot be changed.")
-    if args.step == "draft":
-        if (args.key / "answers").exists():
-            raise SystemExit(
-                "These packets have been read. A new draft would not match the answers."
-            )
-        totals = draft(args.data, args.key, args.seen_cites, args.seen_text)
-    elif args.step == "compare":
-        totals = compare(args.key)
-    else:
-        totals = deeper(args.data, args.key)
-    print(json.dumps(totals, indent=2))
+    print(json.dumps(STEPS[args.step](args), indent=2))
+
+
+def _draft(args) -> dict:
+    if (args.key / "answers").exists():
+        raise SystemExit("These packets have been read. A new draft would not match the answers.")
+    return draft(args.data, args.key, args.seen_cites, args.seen_text)
+
+
+STEPS = {
+    "draft": _draft,
+    "compare": lambda args: compare(args.key),
+    "deeper": lambda args: deeper(args.data, args.key),
+    "settle": lambda args: settle(args.key),
+    "replace": lambda args: replace_controls(args.data, args.key),
+    "review": lambda args: make_review(args.key),
+}
 
 
 def fetch(raw: Path) -> None:
@@ -87,16 +100,24 @@ def load_cases(raw: Path, clean: Path) -> list[key.Case]:
     return cases
 
 
+def _table(raw: Path, clean: Path) -> tuple[list[table.Row], key.Finder]:
+    pages = table.read_pdf((raw / "overruled_table_2022.pdf").read_bytes())
+    return table.parse_table(table.find_table(pages)), key.Finder(load_cases(raw, clean))
+
+
+def _never_controls(rows: list[table.Row], finder: key.Finder) -> set[str]:
+    """Every decision the table names on either side, at any date, and a few it lacks."""
+    listed = [item for row in rows for item in (row.overruling, *row.overruled)]
+    listed += [table.Listed("", cite, 0) for cite in controls.NOT_CONTROLS]
+    return {case.case_id for item in listed if (case := finder.find(item))}
+
+
 def draft(data: Path, folder: Path, seen_cites: list[Path], seen_text: list[Path]) -> dict:
     raw, clean = data / "raw", data / "clean"
     folder.mkdir(parents=True, exist_ok=True)
     fetch(raw)
     seed = _seed(folder)
-    cases = load_cases(raw, clean)
-    finder = key.Finder(cases)
-    rows = table.parse_table(
-        table.find_table(table.read_pdf((raw / "overruled_table_2022.pdf").read_bytes()))
-    )
+    rows, finder = _table(raw, clean)
     entries = key.build_entries(rows, finder, date.fromisoformat(CUTOFF))
     cites = {
         f"{volume} U.S. {page}"
@@ -107,11 +128,7 @@ def draft(data: Path, folder: Path, seen_cites: list[Path], seen_text: list[Path
     seen = key.seen_groups(entries, cites, texts)
     entries = key.divide(entries, seen, DEV_GROUPS, seed)
 
-    listed = [item for row in rows for item in (row.overruling, *row.overruled)]
-    excluded = {case.case_id for item in listed if (case := finder.find(item))}
-    excluded |= set(_lines(folder / "excluded_controls.jsonl", "case_id"))
-    excluded |= {case.case_id for case in cases if case.cite in controls.NOT_CONTROLS}
-    pairs = _choose_controls(raw, clean, entries, excluded, seed)
+    pairs = _choose_controls(raw, clean, entries, _never_controls(rows, finder), seed)
     items = _items(raw, clean, entries, pairs)
     random.Random(seed).shuffle(items)
     for number, item in enumerate(items, 1):
@@ -166,6 +183,95 @@ def compare(folder: Path) -> dict:
     }
 
 
+def _readings(folder: Path) -> list[dict[str, answers.Answer]]:
+    return [answers.read(folder / "answers" / reader) for reader in "ABC"]
+
+
+def settle(folder: Path) -> dict:
+    """Decide what becomes of every item, and log each control that is dropped."""
+    dropped = {r["case_id"]: r for r in _records(folder / EXCLUDED)}
+    deeper_items = {i["item"]: i for i in _records(folder / "deeper_items.jsonl")}
+    a, b, c = _readings(folder)
+    status, totals = [], Counter()
+    for item in _records(folder / "items.jsonl"):
+        number = item["item"]
+        if item["kind"] == "control" and item["case_id"] in dropped:
+            result = "excluded"
+        elif not item["excerpts"]:
+            # No later opinion says anything about overruling a control. An overruled case
+            # without any passage rests on the table alone, so it is left out.
+            result = "settled" if item["kind"] == "control" else "no passage"
+        elif number not in a or number not in b:
+            result = "not read yet"
+        else:
+            shown = " ".join(x["text"] for x in item["excerpts"])
+            clear = not (
+                answers.problem(a[number], item)
+                or answers.problem(b[number], item)
+                or reading.named_otherwise(shown, item["cite"], item["name"])
+            )
+            third = c.get(number)
+            if third and answers.problem(third, deeper_items[number]):
+                third = None
+            result = answers.settle(item["kind"], a[number], b[number], third, clear)
+            if result == "excluded":
+                said = {r: x[number].answer for r, x in zip("ABC", (a, b, c), strict=True)}
+                dropped[item["case_id"]] = {"case_id": item["case_id"], "readings": said}
+        status.append({"item": number, "status": result})
+        totals[f"{item['kind']}: {result}"] += 1
+    _write(folder / EXCLUDED, list(dropped.values()))
+    _write(folder / "status.jsonl", status)
+    return dict(sorted(totals.items()))
+
+
+def replace_controls(data: Path, folder: Path) -> dict:
+    """Choose new controls for the dropped ones, and add a packet with their passages."""
+    raw, clean = data / "raw", data / "clean"
+    dropped = {r["case_id"] for r in _records(folder / EXCLUDED)}
+    never = _never_controls(*_table(raw, clean))
+    pairs = [
+        controls.Pair(**{**r, "as_of": date.fromisoformat(r["as_of"])})
+        for r in _records(folder / "controls.jsonl")
+    ]
+    keep = [pair for pair in pairs if pair.control not in dropped]
+    entries = _entries(folder)
+    pairs = _choose_controls(raw, clean, entries, never | dropped, _seed(folder), keep)
+    new = [pair for pair in pairs if pair not in keep]
+    items = _records(folder / "items.jsonl")
+    added = _items(raw, clean, [], new)
+    for number, item in enumerate(added, len(items) + 1):
+        item["item"] = f"{number:04d}"
+    _write(folder / "controls.jsonl", [asdict(p) for p in pairs])
+    _write(folder / "items.jsonl", items + added)
+    to_read = [item for item in added if item["excerpts"]]
+    number = len(list((folder / "packets").glob("packet_*.txt"))) + 1
+    if to_read:
+        _write_packets(folder / "packets", to_read, first=number)
+    return {"replaced": len(new), "to read": len(to_read), "packet": number if to_read else None}
+
+
+def make_review(folder: Path) -> dict:
+    """The page for the owner: everything still open, mixed with settled items to spot-check."""
+    status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
+    if waiting := sum(s in ("not read yet", "third reading") for s in status.values()):
+        raise SystemExit(f"{waiting} items still have to be read.")
+    items = {i["item"]: i for i in _records(folder / "items.jsonl") if i["excerpts"]}
+    items |= {i["item"]: i for i in _records(folder / "deeper_items.jsonl")}
+    still_open = [i for n, i in items.items() if status[n] == "owner"]
+    settled = [i for n, i in items.items() if status[n] == "settled"]
+    chosen = review.pick(still_open, settled, SPOT_CHECKS, _seed(folder))
+    version = f"{_seed(folder) % 10**6}-{len(chosen)}"
+    (folder / "review.html").write_text(review.page(chosen, version), "utf-8")
+    return {"open": len(still_open), "spot_checks": len(chosen) - len(still_open)}
+
+
+def _entries(folder: Path) -> list[key.Overruled]:
+    return [
+        key.Overruled(**{k: tuple(v) if isinstance(v, list) else v for k, v in record.items()})
+        for record in _records(folder / "overruled.jsonl")
+    ]
+
+
 def _seed(folder: Path) -> int:
     """Drawn once and kept with the key, so nobody can choose a convenient split."""
     path = folder / "seed.txt"
@@ -174,7 +280,7 @@ def _seed(folder: Path) -> int:
     return int(path.read_text("utf-8"))
 
 
-def _choose_controls(raw, clean, entries, excluded, seed) -> list[controls.Pair]:
+def _choose_controls(raw, clean, entries, excluded, seed, keep=()) -> list[controls.Pair]:
     areas = controls.read_issue_areas(raw.glob("*.zip"))
     found = duckdb.sql(f"""
         select scdb_id, decided, coalesce(dissent_votes, 0) > 0, us_cite
@@ -202,7 +308,7 @@ def _choose_controls(raw, clean, entries, excluded, seed) -> list[controls.Pair]
     }
     pool = [case for case_id, case in features.items() if case_id not in excluded]
     cited = citations.load(raw, clean / "cases.parquet", raw / LINKS)
-    return controls.choose(overruled, pool, cited, seed)
+    return controls.choose(overruled, pool, cited, seed, keep)
 
 
 def _first_overruled(entry: key.Overruled, decided: dict[str, date]) -> date:
@@ -280,12 +386,7 @@ def _items(raw, clean, entries, pairs) -> list[dict]:
 
 def deeper(data: Path, folder: Path) -> dict:
     """Gather more passages for the items that two readings did not settle."""
-    entries = {
-        r["case_id"]: key.Overruled(
-            **{k: tuple(v) if isinstance(v, list) else v for k, v in r.items()}
-        )
-        for r in _records(folder / "overruled.jsonl")
-    }
+    entries = {entry.case_id: entry for entry in _entries(folder)}
     passages = Passages(data / "raw", data / "clean")
     items = []
     for item in _records(folder / "look_again.jsonl"):
@@ -304,13 +405,13 @@ def deeper(data: Path, folder: Path) -> dict:
     }
 
 
-def _write_packets(folder: Path, items: list[dict], size: int = PACKET) -> int:
+def _write_packets(folder: Path, items: list[dict], size: int = PACKET, first: int = 1) -> int:
     """Plain text for the readers, without anything that gives the expected answer away."""
     folder.mkdir(exist_ok=True)
-    for old in folder.glob("packet_*.txt"):
+    for old in folder.glob("packet_*.txt") if first == 1 else ():
         old.unlink()
     packets = [items[i : i + size] for i in range(0, len(items), size)]
-    for number, packet in enumerate(packets, 1):
+    for number, packet in enumerate(packets, first):
         lines = []
         for item in packet:
             lines.append(f"=== ITEM {item['item']}")
@@ -329,11 +430,9 @@ def _write(path: Path, records: list[dict]) -> None:
 
 
 def _records(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
     return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
-
-
-def _lines(path: Path, field: str) -> list[str]:
-    return [record[field] for record in _records(path)] if path.exists() else []
 
 
 if __name__ == "__main__":

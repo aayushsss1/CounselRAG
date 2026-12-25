@@ -75,3 +75,20 @@ def agreement(pairs: list[tuple[Answer, Answer]]) -> dict:
     chance = sum(first[k] * second[k] for k in first) / n**2
     kappa = (same - chance) / (1 - chance) if chance < 1 else 1.0
     return {"items": n, "agree": round(same, 3), "kappa": round(kappa, 3)}
+
+
+def settle(kind: str, a: Answer, b: Answer, c: Answer | None, clear: bool = True) -> str:
+    """What becomes of an item: "settled", "owner", "excluded" or "third reading".
+
+    Controls are easy to replace, so any lasting doubt removes one. An overruled case needs
+    two readers who see the overruling. Otherwise the owner decides. ``clear`` is false if a
+    quotation was wrong or the passages use another name for the case.
+    """
+    if clear and verdict(kind, a, b) == "confirmed":
+        return "settled"
+    if c is None:
+        return "third reading"
+    yes = [x.answer in SAYS_OVERRULED for x in (a, b)]
+    if kind == "control":
+        return "settled" if c.answer == "not_overruled" and not all(yes) else "excluded"
+    return "settled" if c.answer in SAYS_OVERRULED and any(yes) else "owner"

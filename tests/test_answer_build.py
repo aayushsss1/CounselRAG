@@ -1,10 +1,20 @@
 """The commands run on invented cases. No real test answer appears in the repository."""
 
 import json
+from datetime import date
 
 import pytest
 
-from counselrag.evals.build import _write_packets, compare
+from counselrag.evals.build import (
+    _never_controls,
+    _records,
+    _write_packets,
+    compare,
+    make_review,
+    settle,
+)
+from counselrag.evals.key import Case, Finder
+from counselrag.evals.table import Listed, Row
 
 ITEMS = [
     {"item": "0001", "kind": "overruled", "case_id": "a", "name": "Alpha v. Beta",
@@ -66,3 +76,38 @@ def test_totals_never_name_a_case(folder):
     answer(folder, "B", [])
     printed = json.dumps(compare(folder))
     assert "missing" in printed and not any(i["name"] in printed for i in ITEMS)
+
+
+def test_listed_decisions_can_never_be_controls_even_after_the_cutoff():
+    cases = [
+        Case("old", "Alpha v. Beta", date(1984, 1, 1), "800 U.S. 1"),
+        Case("overruler", "Gamma v. Delta", date(2024, 1, 1), "801 U.S. 1"),
+        Case("chevron", "Chevron U.S.A. Inc. v. NRDC", date(1984, 6, 25), "467 U.S. 837"),
+        Case("free", "Eta v. Theta", date(1984, 1, 1), "802 U.S. 1"),
+    ]
+    listed = [
+        Listed("Gamma v. Delta", "801 U.S. 1", 2024),
+        Listed("Alpha v. Beta", "800 U.S. 1", 1984),
+    ]
+    row = Row(listed[0], (listed[1],))
+    assert _never_controls([row], Finder(cases)) == {"old", "overruler", "chevron"}
+
+
+def test_doubtful_controls_are_dropped_and_open_items_reach_the_owner(folder):
+    yes = {"answer": "overruled", "quote": "We now overrule"}
+    no = {"answer": "not_overruled", "quote": "We now overrule"}
+    for reader, answers in {"A": (yes, yes, yes), "B": (yes, no, no)}.items():
+        records = [{"item": f"000{n}", **x} for n, x in enumerate(answers, 1)]
+        answer(folder, reader, records)
+    assert settle(folder)["control: third reading"] == 1
+    with pytest.raises(SystemExit):
+        make_review(folder)
+    (folder / "deeper_items.jsonl").write_text("\n".join(json.dumps(i) for i in ITEMS[1:]))
+    answer(folder, "C", [{"item": "0002", **yes}, {"item": "0003", **no}])
+    assert settle(folder) == {
+        "control: excluded": 1, "overruled: owner": 1, "overruled: settled": 1
+    }  # fmt: skip
+    assert [r["case_id"] for r in _records(folder / "excluded_controls.jsonl")] == ["b"]
+    assert make_review(folder) == {"open": 1, "spot_checks": 1}
+    page = (folder / "review.html").read_text()
+    assert "Alpha v. Beta" in page and "Eta v. Theta" in page and "Gamma v. Delta" not in page
