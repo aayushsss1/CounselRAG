@@ -42,6 +42,10 @@ def test_incomplete_citations_have_no_key(text):
         ("M. L. B. v. S. L. J.", "Mlb v. Slj", "both"),
         ("HUGHES v. PPL ENERGYPLUS", "Hughes v. Talen Energy Marketing, LLC", "one"),
         ("WEST VERSUS BARNES. et al.", "West v. Barnes", "both"),
+        ("FIEDLER VS. CURTIS'S ADMINISTRATRIX", "Curtis's Administratrix v. Fiedler", "both"),
+        ("BROWN v. THE UNITED STATES", "United States v. Brown", "both"),
+        ("LAMAR, EXECUTOR, v. MICOU", "L\u00e1mar v. Micou", "both"),
+        ("THE FARMERS\u2019 LOAN AND TRUST COMPANY", "The Farmers'loan and Trust Co.", "both"),
         ("MCGANN v. UNITED STATES", "Jones v. United States", "one"),
         # Real mistakes made by earlier versions of these rules.
         ("ANDERSON v. SMITH", "Illinois Central R. Co. v. Henderson Elevator Co.", "none"),

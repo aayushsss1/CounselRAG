@@ -7,6 +7,7 @@ no text.
 """
 
 import re
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -76,7 +77,9 @@ def cite_key(citation: str) -> tuple[int, str, int] | None:
 @cache
 def _words(party: str) -> tuple[frozenset[str], frozenset[str]]:
     """The distinctive words in a party's name, and the common ones."""
-    name = re.sub(r"['\u2019]", "", party.upper())
+    name = unicodedata.normalize("NFKD", party.upper()).encode("ascii", "ignore").decode()
+    name = re.sub(r"(?<=S)'(?=[A-Z]{3})", " ", name)  # "FARMERS'LOAN"
+    name = name.replace("'", "")
     name = re.sub(r"\b([A-Z])\.\s*(?=[A-Z]\b)", r"\1", name)  # "M. L. B." becomes "MLB."
     words = frozenset(re.findall(r"[A-Z]{3,}", name)) - _FILLER
     return words - _COMMON, words & _COMMON
@@ -101,12 +104,16 @@ def _same_party(a: str, b: str) -> str:
 
 def same_name(a: str, b: str) -> str:
     """Compare two case names: "both" parties agree, only "one" does, or "none"."""
+    a, b = (n.replace("\u2019", "'") for n in (a, b))
     sides_a, sides_b = (re.split(r"\s+V(?:S|ERSUS)?\.?\s+", n.upper(), maxsplit=1) for n in (a, b))
     if len(sides_a) != len(sides_b):  # "The Schooner Peggy" against "United States v. Peggy"
         return "one" if _same_party(a, b) == "yes" else "none"
     agree = [_same_party(x, y) for x, y in zip(sides_a, sides_b, strict=True)]
     if "no" not in agree:
         return "both"
+    if len(agree) == 2 and _same_party(sides_a[0], sides_b[1]) == "yes":
+        if _same_party(sides_a[1], sides_b[0]) == "yes":
+            return "both"  # one source names the parties the other way round
     return "one" if "yes" in agree else "none"
 
 

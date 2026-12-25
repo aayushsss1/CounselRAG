@@ -58,12 +58,15 @@ def _drop_page_marks(text: str) -> str:
 
     def drop(found: re.Match) -> str:
         digits = found["digits"]
-        for size in range(1, len(digits)):
-            page = int(digits[:size])
-            stuck = len(digits) > 4 or int(digits) - page > 50
-            if stuck and digits[size] != "0" and known & {page - 1, page + 1} - {int(digits)}:
-                known.add(page)
-                return digits[size:] + found["after"]
+        alone = len(digits) <= 3 or (
+            len(digits) == 4 and any(0 < abs(int(digits) - page) <= 50 for page in known)
+        )
+        if not alone:
+            for size in range(min(4, len(digits) - 1), 1, -1):
+                page = int(digits[:size])
+                if digits[size] != "0" and known & {page - 1, page + 1}:
+                    known.add(page)
+                    return digits[size:] + found["after"]
         return "" if len(digits) <= 4 else found.group()
 
     return pattern.sub(drop, text)
@@ -112,11 +115,14 @@ def _split_pages(text: str) -> list[Opinion]:
     sections: list[_Section] = []
     roles: dict[str, str] = {}  # what each justice's separate opinion turned out to be
     leader = ""
-    for page in text.split("\f"):
+    pages = text.split("\f")
+    for page, following in zip(pages, [*pages[1:], ""], strict=True):
         header, top, body = _read_header(page)
-        opening = _read_opening(page)
+        opening = _read_opening(page, following)
         current = sections[-1] if sections else _Section(_SYLLABUS, "")
         writer = header["writer"] or header["name"] if header else None
+        # A large first letter is sometimes printed apart, which leaves "ENNEDY".
+        writer = next((name for name in [leader, *roles] if writer and name[1:] == writer), writer)
         if (header and header["syllabus"]) or opening == _SYLLABUS:
             kind, author = _SYLLABUS, ""
         elif opening and opening["curiam"]:
@@ -177,14 +183,17 @@ def _read_header(page: str) -> tuple[re.Match | None, str, str]:
     return None, " ".join(top), "\n".join(lines[body_from:])
 
 
-def _read_opening(page: str) -> re.Match | str | None:
-    """On the first page of an opinion, find the sentence that says who wrote it."""
+def _read_opening(page: str, following: str) -> re.Match | str | None:
+    """On the first page of an opinion, find the sentence that says who wrote it.
+
+    After a very long list of parties, that sentence is on the following page.
+    """
     if _CAPTION not in page:
         return None
     after = re.sub(r"\s+", " ", clean(page.split(_CAPTION, 1)[1]))
     if after.lstrip(" _").startswith("Syllabus"):
         return _SYLLABUS
-    return _OPENING.search(after)
+    return _OPENING.search(after) or _OPENING.search(re.sub(r"\s+", " ", clean(following)))
 
 
 def _is_overprinted(top: str) -> bool:
@@ -214,20 +223,29 @@ _COURT_SPEAKS_OTHER = re.compile(
     r"|[A-Z][A-Za-z’'\-]+, (?:C(?:h|hief)?\. ?)?J(?:ustice)?\.?,?[^\n]{0,80}?delivered the opinion"
     r"|[A-Z][A-Z’'\-]+, (?:C\. ?)?J\.\s*$)"
 )
-# "JUSTICE STEVENS, with whom JUSTICE GINSBURG joins, dissenting." It can run over a few lines.
+# "JUSTICE STEVENS, with whom JUSTICE GINSBURG joins, dissenting." It can run over several
+# lines, as long as none of them ends a sentence.
 _SEPARATE = re.compile(
-    rf"(?im)^\W*{_JUSTICE}\s+{_NAME}\b(?P<rest>[^\n]{{0,240}}?\b(?:dissenting|concurring|assenting)\b"
-    r"[^\n]{0,90}|,?\s*(?:with\s+whom|joined\s+by|dissenting|concurring)\b"
-    r"(?:[^\n]{0,160}\n){0,3}?[^\n]{0,160}?\b(?:dissenting|concurring|assenting)\b[^\n]{0,90})$"
+    rf"(?im)^\W*{_JUSTICE}\s+{_NAME}\b(?P<rest>"
+    r"[^\n]{0,240}?\b(?:dissenting|concurring|assenting)\b[^\n]{0,90}"
+    r"|,?\s*(?:(?:with\s+)?whom|joined\s+by|dissenting|concurring|assenting)\b"
+    r"(?:[^\n]{0,160}(?<![.?!])\n){0,8}?"
+    r"[^\n]{0,160}?\b(?:dissenting|concurring|assenting)\b[^\n]{0,90})$"
 )
+_JOINING = re.compile(r"(?i)(?:\bwhom|\bwith|\band|,)\s*$")  # the line before names the author
 _OPINION_OF = re.compile(
     rf"(?im)^\W*(?:separate\s+)?opinion\s+of\s+{_JUSTICE}\s+{_NAME}\b"
     r"(?P<rest>[^\n]{0,240}(?:\n[^\n]{0,160}(?:dissenting|concurring|assenting)[^\n]{0,90})?)$"
 )
+# "Mr. Justice Marshall." on its own line, after the end of a sentence or a footnote number.
 _NAME_ALONE = re.compile(
-    rf"(?m)(?:\A|(?<=[.:;”\"\]*]\n)|(?<=\n\n))\W*M[a-z]{{1,2}}[.,]? (?:Chief )?J(?:ustice|USTICE) "
-    rf"{_NAME}[.:]?$"
+    r"(?m)(?:\A|(?<=\n\n)|(?<=[.”\"\]*]\n)|(?<=[.”\"]\d\n)|(?<=[.”\"]\d\d\n))\W*"
+    rf"(?i:mr?s?[.,]? |m[a-z][.,]? )(?:Chief |CHIEF )?J(?:ustice|USTICE) {_NAME}[.:]?$"
 )
+_NAME_FIRST = re.compile(
+    r"(?m)^(?P<name>[A-Z][a-zA-Z]+), (?:(?:Chief |Ch\. )?Justice|(?:C\. ?|Ch\. ?)?J)\.$"
+)
+_JUST_DECIDED = re.compile(r"(?i)\bso ordered\b|\b(?:affirm|revers|dismiss)")
 _NOTES = re.compile(r"(?m)^(?:NOTES|FOOTNOTES?|Notes|Footnotes):?$")
 _FIRST_NOTE = re.compile(r"(?m)^\[1\]")
 _DISSENT_NOTE = re.compile(
@@ -235,12 +253,11 @@ _DISSENT_NOTE = re.compile(
     r"|\bdissenting[:,]\s+(?:mr\.\s+)?(?:chief\s+)?justices?\b"
     r"|\bfor (?:dissenting )?opinion of [^\n]{2,200}?\b(?:ante|post)\b"
 )
+_DISAGREES = re.compile(r"(?i)\bdissent|\b(?:cannot|unable to|not able to) (?:agree|concur|assent)")
 _LOOSE_NOTES = "Footnotes"  # stands in for the author when the owner is unclear
 _NOTE_TAIL = 600  # more text than this after the note could be the dissent itself
 _LATE = 0.8  # a "start" this far into the text is not the start of the Court's opinion
-
-
-_NAME_FIRST = re.compile(r"(?m)^(?P<name>[A-Z][a-zA-Z]+), (?:Chief |Ch\. )?Justice\.$")
+_SHORT = 1500  # characters; less than this before a justice's name is a caption, not an opinion
 
 
 def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
@@ -251,15 +268,32 @@ def _split_headings(text: str, trim: bool = True) -> list[Opinion]:
     start = (
         _COURT_SPEAKS.search(text, 0, limit)
         or _COURT_SPEAKS_OTHER.search(text, 0, limit)
-        or _NAME_ALONE.search(text, 0, limit)
+        or _NAME_ALONE.search(text)
+        or _only_name(text)
     )
+    if start and not re.search(r"(?i)deliver|announce|curiam|by the court", start.group()):
+        if _JUST_DECIDED.search(text[: start.start()][-400:]):
+            start = None  # a name alone, after a judgment, opens a separate opinion
     body = text[start.start() :] if start and trim else text
     cuts = _find_headings(body, start.group() if start else "")
     ends = [position for position, _, _ in cuts] + [len(body)]
-    parts = [Opinion(MAJORITY, "", body[: ends[0]])]
+    first = MAJORITY
+    if not start and cuts and cuts[0][1] == UNKNOWN and (trim or ends[0] < _SHORT):
+        if not _JUST_DECIDED.search(body[: ends[0]][-400:]):
+            first = UNKNOWN  # early justices each gave an opinion, and this is only the caption
+    parts = [Opinion(first, "", body[: ends[0]])]
     for (position, kind, author), end in zip(cuts, ends[1:], strict=True):
         parts.append(Opinion(kind, author, body[position:end]))
     return _return_notes([p for p in parts if p.text.strip()] or parts, notes)
+
+
+def _only_name(text: str) -> re.Match | None:
+    """ "MARSHALL, Ch. J." opens the Court's opinion, unless other justices are named that way.
+
+    Before about 1801 each justice often gave an opinion, and none of them was the Court's.
+    """
+    found = list(_NAME_FIRST.finditer(text))
+    return found[0] if len({m["name"].lower() for m in found}) == 1 else None
 
 
 def _find_headings(body: str, start: str) -> list[tuple[int, str, str]]:
@@ -274,7 +308,7 @@ def _find_headings(body: str, start: str) -> list[tuple[int, str, str]]:
             named = re.search(r"(?i)concurring|dissenting", rest)
             cuts[found.start()] = (_role(rest) if named else UNKNOWN, found["name"])
     for found in _SEPARATE.finditer(body):
-        if not _is_heading(found):
+        if not _is_heading(found) or _JOINING.search(body[: found.start()][-20:]):
             continue
         kind = _role(found["rest"])
         if re.search(rf"(?i){_FOR_THE_COURT}", found.group()):
@@ -356,8 +390,7 @@ def choose_opinions(
         opinions = _split_headings(whole["opinion_text"])
 
     court = [o for o in opinions if o.type == MAJORITY or (o.type == UNKNOWN and not o.author)]
-    separate = [o for o in opinions if o not in court and o.type != CONCURRENCE]
-    if dissent_votes and not [o for o in separate if o.author != _LOOSE_NOTES]:
+    if dissent_votes and not any(_may_be_the_dissent(o) for o in opinions):
         if not any(_only_notes_a_dissent(o.text) for o in court):
             # Someone dissented, but the text does not show where, so nobody is credited.
             opinions = [replace(o, type=UNSPLIT) if o in court else o for o in opinions]
@@ -379,13 +412,31 @@ def _split_labelled(parts: list[dict]) -> list[Opinion]:
     ]
     opinions = []
     for opinion in labelled:
-        elsewhere = {(o.type, o.author.lower()) for o in labelled if o is not opinion}
+        elsewhere = " ".join(_words(o.text) for o in labelled if o is not opinion)
         first, *others = _split_headings(opinion.text, trim=False)
         if first.type == MAJORITY or opinion.type not in (MAJORITY, PLURALITY):
             first = replace(opinion, text=first.text)  # the label is right about how it starts
         opinions.append(first)
-        opinions += [o for o in others if (o.type, o.author.lower()) not in elsewhere]
+        opinions += [o for o in others if not _is_repeated(o.text, elsewhere)]
     return opinions
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z]{2,}", clean(text).lower()))
+
+
+def _is_repeated(text: str, elsewhere: str) -> bool:
+    """Whether another entry already holds this text, judged by eight phrases spread over it."""
+    words = _words(text).split()
+    step = max(1, len(words) // 8)
+    phrases = [" ".join(words[i : i + 8]) for i in range(0, len(words), step)]
+    return sum(phrase in elsewhere for phrase in phrases) >= 0.75 * len(phrases)
+
+
+def _may_be_the_dissent(opinion: Opinion) -> bool:
+    if opinion.type == UNKNOWN and opinion.author not in ("", _LOOSE_NOTES):
+        return bool(_DISAGREES.search(opinion.text))
+    return opinion.type in (DISSENT, MIXED, UNSPLIT)
 
 
 def _only_notes_a_dissent(text: str) -> bool:

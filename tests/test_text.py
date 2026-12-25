@@ -25,6 +25,9 @@ def kinds(text: str, **kwargs):
         ("one *142 two *143 three *14415 U.S.C. 2", "one two three 15 U.S.C. 2"),
         ("*12 a 162-*13163 (1951)", "a 162-163 (1951)"),
         ("341 U. S. *4631956 and *464 on", "341 U. S. 1956 and on"),
+        ("as *2 noted the attempt *310 to define", "as noted the attempt to define"),
+        ("*76 a *77quitclaim deed *78 b", "a quitclaim deed b"),
+        ("*1408 a *1409 b *140 c *141 d", "a b c d"),
         ("a stray *604573 number", "a stray *604573 number"),
         ("one\r\n\r\n\r\n\r\ntwo", "one\n\ntwo"),
     ],
@@ -310,6 +313,16 @@ COURT = "JUSTICE WHITE delivered the opinion of the Court.\nWe affirm.\n"
             "concurring in the judgment in part and dissenting in part.",
             ("concur_dissent", "Brennan"),
         ),
+        (
+            "Mr. Justice Black,\nwhom\nMr. Justice Douglas joins, dissenting.",
+            ("dissent", "Black"),
+        ),
+        (
+            "Justice White,\nwith whom\nThe Chief Justice,\nJustice Kennedy,\nand\n"
+            "Justice Souter join,\nconcurring in part.",
+            ("concurrence", "White"),
+        ),
+        ("MR. JUSTICE DOUGLAS.", ("unknown", "Douglas")),
         ("Separate opinion of Mr. Justice McReynolds.", ("unknown", "Mcreynolds")),
         ("Mr. Justice Marshall.", ("unknown", "Marshall")),
         ("Baldwin, Justice.", ("unknown", "Baldwin")),
@@ -354,6 +367,67 @@ def test_a_dissent_printed_after_the_footnotes_is_found():
     court, dissent = split(text, dissent_votes=1)
     assert court[0] == "majority" and "A note." in court[2] and "I would not." not in court[2]
     assert dissent[:2] == ("dissent", "Stevens")
+
+
+def test_opinions_are_only_dropped_when_another_entry_repeats_them():
+    first = "Justice STEVENS, dissenting.\n" + "The statute says nothing of the kind here. " * 9
+    second = "Justice STEVENS, dissenting.\n" + "A different argument about another rule. " * 9
+    lead = {"type": "020lead", "author_str": "White", "opinion_text": f"We affirm.\n{first}"}
+    other = {"type": "040dissent", "author_str": "Stevens", "opinion_text": first}
+    assert [o.type for o in choose_opinions([lead, other], 1)] == ["majority", "dissent"]
+    other["opinion_text"] = second
+    found = choose_opinions([lead, other], 1)
+    assert [o.type for o in found] == ["majority", "dissent", "dissent"]
+
+
+def test_an_unnamed_opinion_counts_as_the_dissent_only_if_it_disagrees():
+    heading = f"{COURT}Mr. Justice Marshall.\n"
+    assert kinds(heading + "I cannot agree.\n", dissent_votes=1)[0] == ("majority", "")
+    assert kinds(heading + "I add one point.\n", dissent_votes=1)[0] == ("combined_unsplit", "")
+
+
+def test_when_every_justice_speaks_no_text_is_called_the_courts():
+    text = (
+        "CALDER v. BULL.\nError to Connecticut.\n"
+        "Chase, Justice.\nI think so.\nCushing, Justice.\nSo do I.\n"
+    )
+    assert kinds(text, dissent_votes=0) == [
+        ("unknown", ""),
+        ("unknown", "Chase"),
+        ("unknown", "Cushing"),
+    ]
+
+
+def test_a_single_name_opens_the_courts_opinion():
+    text = "EX PARTE BURFORD.\nHabeas corpus.\nMARSHALL, Ch. J.\nThe prisoner is discharged.\n"
+    [(kind, _, body)] = split(text, dissent_votes=0)
+    assert kind == "majority" and body.startswith("MARSHALL")
+
+
+def test_a_name_alone_after_a_judgment_starts_a_separate_opinion():
+    text = (
+        "The rule is clear. " * 40 + "\nThe judgment is reversed.\nJOHNSON, J.\nI cannot agree.\n"
+    )
+    court, separate = split(text, dissent_votes=1)
+    assert court[0] == "majority" and court[2].startswith("The rule is clear.")
+    assert separate[:2] == ("unknown", "Johnson")
+
+
+def test_a_name_alone_starts_the_courts_opinion_after_long_arguments():
+    text = "Mr. Brent argued at length. " * 60 + "\nMr. Justice GRIER.\nWe affirm.\n"
+    [(kind, _, body)] = split(text, dissent_votes=0)
+    assert kind == "majority" and body.startswith("Mr. Justice GRIER.") and "Brent" not in body
+
+
+def test_an_opening_sentence_can_be_on_the_second_page():
+    text = "\f".join(
+        [
+            first_page("Opinion of the Court", "A VERY LONG LIST OF PARTIES"),
+            page("Opinion of the Court", "JUSTICE SCALIA delivered the opinion of the Court."),
+            page("Opinion of CALIA, J.", "Only a plurality agreed."),
+        ]
+    )
+    assert kinds(text, dissent_votes=0) == [("majority", "Scalia"), ("plurality", "Scalia")]
 
 
 def test_early_reports_drop_the_lawyers_arguments():
