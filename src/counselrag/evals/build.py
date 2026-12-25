@@ -7,6 +7,7 @@
 5. ``replace`` finds new controls for the dropped ones. They are read and settled as before.
 6. ``widen`` shows more of the overruling decision for items that are still open.
 7. ``review`` makes the page on which the owner decides what is left.
+8. ``seal`` applies the owner's answers, fixes the split and publishes a fingerprint.
 
 Every step prints totals only, because whoever runs it may also work on the extractor being
 tested.
@@ -27,7 +28,7 @@ import duckdb
 
 from ..ingest.fetch import download
 from ..ingest.sources import CUTOFF
-from . import answers, citations, controls, key, language, reading, review, table
+from . import answers, citations, controls, key, language, reading, review, seal, table
 
 LINKS = "supreme_court_citations.parquet"
 DEV_GROUPS = 60
@@ -45,6 +46,13 @@ def main() -> None:
     parser.add_argument("--key", type=Path, required=True, help="folder outside the repository")
     parser.add_argument("--seen-cites", type=Path, nargs="*", default=[])
     parser.add_argument("--seen-text", type=Path, nargs="*", default=[])
+    parser.add_argument(
+        "--drop-doubtful",
+        action="store_true",
+        help="drop controls that two readings did not settle, without a third reading",
+    )
+    parser.add_argument("--owner", type=Path, help="answers saved from the review page")
+    parser.add_argument("--public", type=Path, default=Path("benchmark"))
     args = parser.parse_args()
     if (args.key / "SEAL.json").exists():
         raise SystemExit("This key is sealed. It cannot be changed.")
@@ -61,10 +69,11 @@ STEPS = {
     "draft": _draft,
     "compare": lambda args: compare(args.key),
     "deeper": lambda args: deeper(args.data, args.key),
-    "settle": lambda args: settle(args.key),
+    "settle": lambda args: settle(args.key, args.drop_doubtful),
     "replace": lambda args: replace_controls(args.data, args.key),
     "widen": lambda args: widen(args.data, args.key),
     "review": lambda args: make_review(args.key),
+    "seal": lambda args: seal_key(args),
 }
 
 
@@ -122,15 +131,8 @@ def draft(data: Path, folder: Path, seen_cites: list[Path], seen_text: list[Path
     seed = _seed(folder)
     rows, finder = _table(raw, clean)
     entries = key.build_entries(rows, finder, date.fromisoformat(CUTOFF))
-    cites = {
-        f"{volume} U.S. {page}"
-        for path in seen_cites
-        for volume, page in re.findall(r"(\d+) U\.\s?S\. (\d+)", path.read_text("utf-8"))
-    }
-    texts = [path.read_text("utf-8") for path in seen_text]
-    seen = key.seen_groups(entries, cites, texts)
+    seen = key.seen_groups(entries, *_seen(seen_cites, seen_text))
     entries = key.divide(entries, seen, DEV_GROUPS, seed)
-
     pairs = _choose_controls(raw, clean, entries, _never_controls(rows, finder), seed)
     items = _items(raw, clean, entries, pairs)
     random.Random(seed).shuffle(items)
@@ -221,7 +223,7 @@ def _third_items(folder: Path) -> dict[str, dict]:
     return {item["item"]: item for item in found}
 
 
-def settle(folder: Path) -> dict:
+def settle(folder: Path, drop_doubtful: bool = False) -> dict:
     """Decide what becomes of every item, and log each control that is dropped."""
     dropped = {r["case_id"]: r for r in _records(folder / EXCLUDED)}
     third_items = _third_items(folder)
@@ -248,8 +250,11 @@ def settle(folder: Path) -> dict:
             if third and answers.problem(third, third_items[number]):
                 third = None
             result = answers.settle(item["kind"], a[number], b[number], third, clear)
+            if drop_doubtful and result == "third reading" and item["kind"] == "control":
+                result = "excluded"
             if result == "excluded":
-                said = {r: x[number].answer for r, x in zip("ABC", (a, b, c), strict=True)}
+                readers = zip("ABC", (a, b, c), strict=True)
+                said = {r: x[number].answer for r, x in readers if number in x}
                 dropped[item["case_id"]] = {"case_id": item["case_id"], "readings": said}
         status.append({"item": number, "status": result})
         totals[f"{item['kind']}: {result}"] += 1
@@ -301,6 +306,44 @@ def make_review(folder: Path) -> dict:
     version = f"{_seed(folder) % 10**6}-{len(chosen)}"
     (folder / "review.html").write_text(review.page(chosen, version), "utf-8")
     return {"open": len(still_open), "spot_checks": len(chosen) - len(still_open)}
+
+
+def _seen(cites: list[Path], texts: list[Path]) -> tuple[set[str], list[str]]:
+    found = {
+        f"{volume} U.S. {page}"
+        for path in cites
+        for volume, page in re.findall(r"(\d+) U\.\s?S\. (\d+)", path.read_text("utf-8"))
+    }
+    return found, [path.read_text("utf-8") for path in texts]
+
+
+def seal_key(args) -> dict:
+    folder, raw, clean = args.key, args.data / "raw", args.data / "clean"
+    if not args.owner:
+        raise SystemExit("Give the answers saved from the review page with --owner.")
+    owner = review.read_answers(args.owner.read_text("utf-8"))
+    items = _records(folder / "items.jsonl")
+    status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
+    labels, checks = seal.final_labels(items, status, owner)
+    entries = seal.divide_again(
+        _entries(folder), *_seen(args.seen_cites, args.seen_text), DEV_GROUPS, _seed(folder)
+    )
+    about = {
+        case_id: {"cite": cite or "", "name": name, "year": when.year}
+        for case_id, cite, name, when in duckdb.sql(f"""
+            select k.scdb_id, k.us_cite, r.case_name, k.decided
+            from '{clean}/cases.parquet' k join '{raw}/scotus_*.parquet' r on r.id = k.row_id
+        """).fetchall()
+    }
+    found = seal.records(entries, _records(folder / "controls.jsonl"), labels, about)
+    a, b, _ = _readings(folder)
+    both = [(a[n], b[n]) for n in sorted(a.keys() & b.keys())]
+    extra = {
+        "readers": answers.agreement(both),
+        "owner_spot_checks": dict(checks),
+        "excluded": dict(Counter(labels.values()))["excluded"],
+    }
+    return seal.write(found, folder, args.public, extra)
 
 
 def _entries(folder: Path) -> list[key.Overruled]:

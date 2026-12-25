@@ -100,6 +100,7 @@ def test_doubtful_controls_are_dropped_and_open_items_reach_the_owner(folder):
         records = [{"item": f"000{n}", **x} for n, x in enumerate(answers, 1)]
         answer(folder, reader, records)
     assert settle(folder)["control: third reading"] == 1
+    assert _records(folder / "excluded_controls.jsonl") == []
     with pytest.raises(SystemExit):
         make_review(folder)
     (folder / "deeper_items.jsonl").write_text("\n".join(json.dumps(i) for i in ITEMS[1:]))
@@ -111,3 +112,14 @@ def test_doubtful_controls_are_dropped_and_open_items_reach_the_owner(folder):
     assert make_review(folder) == {"open": 1, "spot_checks": 1}
     page = (folder / "review.html").read_text()
     assert "Alpha v. Beta" in page and "Eta v. Theta" in page and "Gamma v. Delta" not in page
+
+
+def test_replacement_controls_are_dropped_on_any_doubt(folder):
+    yes = {"answer": "overruled", "quote": "We now overrule"}
+    no = {"answer": "not_overruled", "quote": "We now overrule"}
+    answer(folder, "A", [{"item": f"000{n}", **yes} for n in (1, 2, 3)])
+    answer(folder, "B", [{"item": f"000{n}", **no} for n in (1, 2, 3)])
+    totals = settle(folder, drop_doubtful=True)
+    assert totals == {"control: excluded": 1, "overruled: third reading": 2}
+    [dropped] = _records(folder / "excluded_controls.jsonl")
+    assert dropped["readings"] == {"A": "overruled", "B": "not_overruled"}
