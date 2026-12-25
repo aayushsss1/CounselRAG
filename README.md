@@ -33,7 +33,7 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Design, reviewed for engineering and methodology by AI agents | Done |
 | Project skeleton and automated checks | Done |
 | Supreme Court data pipeline | Done |
-| Answer key: built and read three times by AI readers, now with the owner for review | In progress |
+| Answer key: every label read by at least two AI readers, now with the owner for review | In progress |
 | Test questions | Next |
 | Citation and overruling extraction | Planned |
 | Graph and tools | Planned |

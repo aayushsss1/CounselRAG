@@ -292,7 +292,7 @@ So we publish a corrected key in which every change has a quotation and a reason
 - **Matching.** Controls match overruled cases on decade, issue area, dissenting votes, number and length of opinions, and Supreme Court citations, both before the overruling date and in all. Citation counts come from CourtListener's citation map and not from our own extraction, so the graph being tested does not shape the test set. Only the Supreme Court's citations are counted, because the dates of other courts' opinions are in a separate 55 GB file.
 - **Parts.** Each control joins its matched case's group for splitting and resampling. Its passages never come from a decision that settles a case in the other part.
 
-An overruled case is confirmed when two readers see the overruling. If they rely only on hints in a separate opinion, the owner decides. Seven overruled cases are outside SCDB and cannot be matched, so they are scored separately.
+An overruled case is confirmed when two readers see the overruling. If they rely only on hints in a separate opinion, the owner decides. Overruled cases without a control are marked and scored separately, because the two sides must stay balanced.
 
 **Scope.** In the main score, `overruled` and `overruled_in_part` both count as correct for an overruled case, because the official table marks some partial overrulings as whole. Scope is scored separately.
 
@@ -300,10 +300,13 @@ An overruled case is confirmed when two readers see the overruling. If they rely
 
 **What the readings showed** (measured 2026-12-25, before the owner's review):
 
-- The first two readers agreed on 88.9% of 450 items about whether a case was overruled (Cohen's kappa 0.79).
-- 247 of the 276 listed cases were confirmed from a passage by at least two readers. 28 items went to the owner, including 27 cases that nothing else settles. Two cases have no usable passage at all and are left out.
-- 14 controls were dropped and replaced. For 11 of them, both readers independently saw that the Court had overruled or abandoned the case, although the table does not list it. The table is therefore incomplete, and a "never overruled" label taken from it without reading would often be wrong.
-- The 269 controls match their overruled cases closely: 256 share the issue area, and the median number of earlier citations is 9 on both sides. 136 of them have overruling language near a later citation.
+- The first two readers agreed on 91.2% of 615 items about whether a case was overruled (Cohen's kappa 0.84). When 35 settled overruled items were hidden among later ones, a reader gave the same answer as before 98.6% of the time.
+- 245 of the 276 listed cases were confirmed from a passage. 32 items went to the owner, including 30 cases that nothing else settles. One case has no usable passage and is left out.
+- The table is incomplete. Of 328 candidate controls that were read, both readers independently saw that the Court had overruled or abandoned 22, although the table does not list them. A "never overruled" label taken from the table without reading would often be wrong. In all, 61 candidates were dropped.
+- 267 overruled cases have a control. Seven others are outside SCDB, and two were left without one after three rounds of replacement. 140 controls have overruling language near a later citation.
+- The classifier that sees only metadata reaches 54.2% on all pairs and 51.0% on the test part. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.
+
+**What an agent review changed.** The first set of controls had three faults, all found by a reviewer checking the data. The search missed old reporter citations, so 119 controls had been accepted with nobody reading anything, and two of them had in fact been overruled or abandoned. Matching ignored the number of opinions and dissenting votes. The owner's page showed first the passage that a reader had relied on. All three were fixed before the owner saw the page.
 
 ### Splits and sealing
 

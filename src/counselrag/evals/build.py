@@ -391,7 +391,10 @@ def check_balance(data: Path, folder: Path) -> dict:
     names = dict(duckdb.sql(f"select scdb_id, name from '{clean}/cases.parquet'").fetchall())
     entries = {e.case_id: e for e in _entries(folder)}
     end, rows, parts = date.fromisoformat(CUTOFF), [], []
+    dropped = {r["case_id"] for r in _records(folder / EXCLUDED)}
     for pair in _records(folder / "controls.jsonl"):
+        if pair["control"] in dropped:
+            continue
         entry = entries[pair["overruled"]]
         when = date.fromisoformat(pair["as_of"])
         for case_id, label in ((entry.case_id, True), (pair["control"], False)):
@@ -535,7 +538,11 @@ def _choose_controls(raw, clean, entries, never, seed, passages, earlier=()) -> 
         Some passage must come from an opinion that cites the control. One that only names
         it may mean another case with the same name.
         """
-        found = {x.later_case for x in passages.control(control, PASSAGES)}
+        shown = passages.control(control, PASSAGES)
+        about = passages.cites[control], passages.names[control]
+        if reading.named_otherwise(" ".join(x.text for x in shown), *about):
+            return False  # it would be dropped after reading
+        found = {x.later_case for x in shown}
         citing = passages.citing.get(passages.cites[control], set())
         return bool(found & citing) and not found & settles[part_of[case_id]]
 
