@@ -1,7 +1,7 @@
 """Build what text search needs, in this order:
 
     python -m counselrag.retrieve.build passages                  # seconds
-    python -m counselrag.retrieve.build keywords                  # about three minutes
+    python -m counselrag.retrieve.build keywords                  # about two minutes
     python -m counselrag.retrieve.build vectors --model NAME      # hours; can stop and continue
     python -m counselrag.retrieve.build estimate --model NAME     # how many hours, and the size
 

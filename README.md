@@ -4,7 +4,7 @@
 
 CounselRAG is being rebuilt to answer that question with a small language model that runs on a laptop and a knowledge graph of Supreme Court citations. The benchmark behind it measures how much of the gap between a small model and a frontier model the graph can close, and whether the graph helps at all beyond a plain list of overruled cases.
 
-> **Status: early rebuild.** The design is done. The data pipeline works. The graph, benchmark and demo are not built yet, and there are no results.
+> **Status: early rebuild.** The design is done. The data pipeline, the citation graph and text search work. The overruling links, the benchmark and the demo are not finished, and there are no results yet.
 
 ## Why this question
 
@@ -38,6 +38,7 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Citations between decisions, found and matched | Done |
 | Overruling extraction | Planned |
 | Graph database and lookup tools | Done, waiting for the overruling links |
+| Text search, the baseline the graph has to beat | Keyword search done. Vector search built, models not chosen yet |
 | "Check a brief" demo, in the browser | Planned |
 | Benchmark and results | Planned |
 
@@ -85,6 +86,17 @@ python -m counselrag.graph.store
 ```
 
 This loads everything into a graph database, `data/graph/benchmark.lbug`, in under a second.
+
+### Building text search
+
+```bash
+pip install -e ".[search]"                                   # PyTorch and the models, large
+python -m counselrag.retrieve.build passages                 # seconds
+python -m counselrag.retrieve.build keywords                 # about two minutes, 410 MB
+python -m counselrag.retrieve.build vectors --model granite-small   # over an hour; can stop and go on
+```
+
+Keyword search needs only the first two steps, and not the extra packages. `python -m counselrag.retrieve.check_search` compares keywords, vectors and reranking on questions made from the opinions.
 
 ### Building the benchmark
 
