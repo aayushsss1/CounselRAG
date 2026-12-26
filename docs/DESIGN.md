@@ -427,7 +427,7 @@ Choices made when the loop was built (`agent/`):
 - When there is no overruling record, the tool says that the records are incomplete and that the text should be searched too. That is true, and without it the model took an empty record for an answer.
 - Single-shot retrieval gets as many passages as fit into the same 24,000 characters, so it is not held back by reading less.
 - All conditions with tools have the same instructions, word for word. Only the list of tools differs.
-- The instructions were changed after a first trial with 40 development questions (`answer-1`). The model named the right decision and year in all 12 cases that it found, but called 7 of them "in part", because opinions seldom say how much was overruled. It also stopped at an empty record without searching the text. `answer-2` settles the unclear case and asks for a search of the text before the model says that nothing was overruled. Both changes apply to every condition.
+- The instructions were changed after a first trial with 40 development questions (`answer-1`). The model named the right decision and year in all 12 cases that it found, but wrongly called 6 of them "in part", because opinions seldom say how much was overruled. It also stopped at an empty record without searching the text. `answer-2` settles the unclear case and asks for a search of the text before the model says that nothing was overruled. Both changes apply to every condition.
 
 ### Answers
 
