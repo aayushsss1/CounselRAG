@@ -31,6 +31,7 @@ from string import ascii_uppercase
 
 import duckdb
 
+from ..ingest import official_table as table
 from ..ingest.fetch import download
 from ..ingest.sources import CUTOFF
 from ..ingest.text import decode
@@ -46,7 +47,6 @@ from . import (
     reading,
     review,
     seal,
-    table,
 )
 
 LINKS = "supreme_court_citations.parquet"

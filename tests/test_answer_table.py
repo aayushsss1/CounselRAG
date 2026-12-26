@@ -1,6 +1,6 @@
 """Uses invented entries, and real ones only if they are in the development set."""
 
-from counselrag.evals.table import find_table, parse_table
+from counselrag.ingest.official_table import find_table, parse_table
 
 FIRST = """TABLE OF SUPREME COURT DECISIONS
 OVERRULED BY SUBSEQUENT DECISION

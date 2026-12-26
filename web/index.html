@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self' blob:; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>Check a brief: are its Supreme Court citations real, and still standing?</title>
+  <meta name="description" content="Finds every U.S. Supreme Court citation in a text or PDF. Shows which decisions were overruled and which citations match no decision. Runs in your browser.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f3a5f'/%3E%3Cpath d='M4 8.5l2.7 2.7L12 5.5' stroke='white' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Check a brief</h1>
+    <p>Paste a legal text or open a PDF. This page finds every U.S. Supreme Court citation in it and tells you which decisions were <strong>overruled</strong>, and which citations match <strong>no decision</strong> we know of.</p>
+    <p class="private">Your text stays on your computer. The check runs in this page and nothing is sent.</p>
+  </header>
+  <main>
+    <section id="input" aria-label="Your text">
+      <label for="text">Text to check</label>
+      <textarea id="text" rows="12" spellcheck="false" placeholder="… as the Court held in Brown v. Board of Education, 347 U.S. 483 (1954) …"></textarea>
+      <div class="actions">
+        <button id="check" class="main" disabled>Loading decisions…</button>
+        <label class="button" for="file">Open a PDF or text file</label>
+        <input id="file" type="file" accept=".pdf,.txt,application/pdf,text/plain">
+        <button id="example">Try an example</button>
+      </div>
+      <p id="message" role="status"></p>
+    </section>
+    <section id="results" hidden aria-label="Results">
+      <h2 id="summary" tabindex="-1"></h2>
+      <p id="caution" class="caution"></p>
+      <div id="columns">
+        <div id="cards"></div>
+        <div id="document" tabindex="0" aria-label="Your text with its citations marked"></div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <h2>What this can and can't tell you</h2>
+    <ul>
+      <li><strong>“No overruling found” is not “still good law”.</strong> A decision can be limited, replaced by a statute or an amendment, or weakened by later cases without being overruled. This page doesn't look for that.</li>
+      <li>The overrulings come from the official table in the <a href="https://www.govinfo.gov/app/details/GPO-CONAN-2022">Constitution Annotated (2022)</a>, plus ten notices of our own that quote the Court. The latest covers June 2026.</li>
+      <li>Decisions are known up to July 2020 (volume 591 of the U.S. Reports). Later citations are marked as not checked.</li>
+      <li>Only decisions of the U.S. Supreme Court are checked, not those of other courts.</li>
+      <li>“No decision found” means the citation deserves a look. In 2,000 real opinions, that happened to about 1 in 135 citations, and some of those are misprints in the opinions themselves.</li>
+    </ul>
+    <p>This is a research project, not legal advice. Case data: <a href="https://huggingface.co/datasets/harvard-lil/cold-cases">COLD Cases</a> (Harvard Library Innovation Lab, CC0), <a href="https://www.courtlistener.com/">CourtListener</a> (Free Law Project) and the <a href="https://www.supremecourt.gov/opinions/USReports.aspx">Supreme Court</a>. The table of overruled decisions was prepared by the Congressional Research Service, Library of Congress. None of them endorses this page. No copyright is claimed in U.S. government text.</p>
+    <p><a href="https://github.com/aayushsss1/CounselRAG">Source code and method</a></p>
+  </footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

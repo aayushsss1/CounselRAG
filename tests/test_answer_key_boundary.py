@@ -65,6 +65,13 @@ def test_module_does_not_touch_the_answer_key(path: Path):
     assert violations(path.read_text(encoding="utf-8"), package) == []
 
 
+@pytest.mark.parametrize("path", modules_outside_evals(), ids=lambda p: str(p.relative_to(PACKAGE)))
+def test_only_the_demo_reads_the_official_table(path: Path):
+    """The benchmark's answers start from this table, so the graph may not be built with it."""
+    if path.relative_to(PACKAGE).parts[0] != "demo" and path.name != "official_table.py":
+        assert "official_table" not in path.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(
     "source",
     [

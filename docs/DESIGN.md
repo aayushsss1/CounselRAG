@@ -123,8 +123,8 @@ B leaves room for C later, because the same tools and test set can be reused.
 |---|---|---|
 | [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases) | Opinions and metadata | CC0, open download. Pinned to revision `5d8d0d8457ef63b6463af9737da21d3badd924ad`. |
 | [Supreme Court Database](https://scdb.la.psu.edu/data/) (SCDB) | Build: identify real decisions, plurality status, presence of dissents. Evaluation: dispositions and the altered-precedent flag. | Treated as CC BY-NC. Downloaded by hand because the site refuses scripts, checked against a known checksum, never committed. The older file is read as cp1252, not UTF-8. |
-| [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | **Starting point for the answer key only** | Rights statement to be confirmed before a derived file is published. |
-| [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | Now: the bulk citation map (533 MB), used only to match controls. Later: decisions after the cutoff. | Bulk files are open. The API needs a free token. |
+| [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | Starting point for the answer key, and the list behind the "Check a brief" page. Never used to build the benchmark graph | Written by the Congressional Research Service. We found no copyright notice in it, and [works of the U.S. government have no copyright in the U.S.](https://www.law.cornell.edu/uscode/text/17/105) The page credits it and claims no endorsement. |
+| [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | The bulk citation map (533 MB), used only to match controls. The table of citations (127 MB), for "Check a brief". Later: decisions after the cutoff. | Bulk files are open. The API needs a free token. |
 
 We do not use the Caselaw Access Project website, because its `robots.txt` disallows automated access.
 
@@ -561,11 +561,29 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 
 ## Demo
 
-- **Check a brief.** Paste text or upload a PDF, and every Supreme Court citation in it is found and checked. It needs no language model, so it is a static page that runs entirely in the visitor's browser. The brief never leaves their computer, and hosting is free. This gives the original project's PDF feature a clear job.
+- **Check a brief.** Paste text or upload a PDF, and every Supreme Court citation in it is found and checked. It needs no language model, so it is a static page that runs entirely in the visitor's browser. The brief never leaves their computer, and hosting is free. This gives the original project's PDF feature a clear job. Details are below.
 - **Ask about a case.** Shows the status, the passage that proves it, the path through the graph and the cutoff.
 - **Compare.** Browse benchmark questions and see how each model answered in each condition. These answers are precomputed, so visitors cannot spend API money.
 
 **Every "overruled" flag shows its evidence.** Overruled cases are only about 1% of decisions. Even a checker that is right 95% of the time on both kinds of case would have only about 16% of its flags correct at that rate.
+
+**How "Check a brief" works** (`web/`, built by `python -m counselrag.demo.build`). The page loads about 700 KB of data: 34,061 decisions with their names, dates and citations, the pages that have only orders, and the list of overruled decisions. For each citation it looks up the page, compares the names party by party, and compares the year and any parallel citations.
+
+- **Overrulings** come from the official table as printed, plus ten notices of our own in `web/notices.json`. Two correct the table (*Plessy* and *Austin*, both named elsewhere in this document). The others cover July 2020 to June 2026. Each quotes the Court, and every quote was checked by a script against the opinion's text. *Lemon* and *Sosa* are marked "abandoned", because the Court did not say "overrule".
+- **Licences.** Nothing on the page comes from SCDB, whose terms are non-commercial.
+- **Recent volumes.** COLD Cases has almost no U.S. citations after 2014. They come from CourtListener's table, from the Court's bound volumes 573 and 574, and for nine decisions from the Court's own list. All 136 decisions that the Court lists for the 2018 and 2019 terms are there.
+- **The list of overruled decisions stays out of this repository**, because it holds answers of the test part. A test checks that. It is published with the page only.
+
+| Test (`tests/web/measure.mjs`) | Result |
+|---|---|
+| 24,654 full citations in 2,000 of the Court's opinions since 1880 | 93% found, 4% on a page with orders, 0.7% "no decision found" |
+| 5,000 invented citations | 97% get a warning, 3% are called an order, 2 citations pass |
+| 5,000 invented names on the page of a real decision | 98.6% get a warning |
+| 5,000 real names with a wrong page | 97% get a warning, 3% are called an order, 3 citations pass |
+| 5,000 real citations with the year off by five | All get a warning |
+| 5,000 real and correct citations | 3 get a warning |
+
+The invented citations are drawn at random from real names, volumes and pages. A chatbot may invent more believable ones, so this is not a measure of how many of those would be caught. The opinions are not briefs either: their citations are more careful, and the page's data comes partly from the same source.
 
 "Compare" is also a static site. Only "Ask about a case" needs a live model. It runs on a Hugging Face ZeroGPU Space, which supports Gradio only and gives signed-out visitors [two GPU minutes a day](https://huggingface.co/docs/hub/spaces-zerogpu). Recorded examples are the fallback. That Space cannot use the benchmark's Ollama setup, and the page says so.
 

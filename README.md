@@ -39,7 +39,7 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Overruling extraction | Working. It names the right overruling decision for 53 of 88 development cases, and misses the target of 80%. [Why](docs/DESIGN.md#finding-overruling-links) |
 | Graph database and lookup tools | Done |
 | Text search, the baseline the graph has to beat | Keyword search done. Vector search built, models not chosen yet |
-| "Check a brief" demo, in the browser | Planned |
+| ["Check a brief"](#check-a-brief), in the browser | Built, not online yet |
 | Benchmark and results | Planned |
 
 ## Limits
@@ -114,6 +114,19 @@ python -m counselrag.retrieve.build vectors --model granite-small   # over an ho
 ```
 
 Without `--keywords-only`, `check_search` compares keywords, vectors and reranking.
+
+### Check a brief
+
+Paste a legal text or open a PDF, and the page finds every U.S. Supreme Court citation in it. It shows which decisions were overruled, with the source, and which citations match no decision, as happens with ones made up by a chatbot. It runs in the browser without a language model, and the text is never sent anywhere.
+
+```bash
+pip install -e ".[evals]"
+python -m counselrag.demo.build        # writes web/data; needs the data from "Building the data"
+python -m http.server -d web           # then open http://localhost:8000
+node --test tests/web/check.test.js    # tests of the checking logic
+```
+
+How well it works is measured in [the design](docs/DESIGN.md#demo). `web/data/overruled.json` lists answers of the benchmark, so don't open it if you want to be tested.
 
 ### Building the benchmark
 
