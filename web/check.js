@@ -23,7 +23,11 @@ const SHORT = {
   govt: "government", grp: "group", hosp: "hospital", intl: "international", invs: "investors", mfg: "manufacturing", mfr: "manufacturer",
   mfrs: "manufacturers", mgmt: "management", mkt: "market", mktg: "marketing", natl: "national", pship: "partnership", prods: "products",
   props: "properties", publg: "publishing", regl: "regional", rels: "relations", ry: "railway", savs: "savings", schs: "schools",
-  servs: "services", socy: "society", sys: "systems", tpk: "turnpike", trs: "trustees", twp: "township", bd: "board", co: "company",
+  rr: "railroad", servs: "services", socy: "society", sys: "systems", tpk: "turnpike", trs: "trustees", twp: "township", bd: "board", co: "company",
+  // States whose short form is not the start of their name
+  ga: "georgia", ky: "kentucky", la: "louisiana", md: "maryland", mo: "missouri", nc: "north carolina", nd: "north dakota",
+  nh: "new hampshire", nj: "new jersey", nm: "new mexico", ny: "new york", pa: "pennsylvania", ri: "rhode island",
+  sc: "south carolina", sd: "south dakota", va: "virginia", vt: "vermont",
 };
 const SHORTENED = new Set([...Object.keys(SHORT), ...("acad accts adver agric appar assoc atl balt cath chem chems condo cong conserv " +
   "consol constr coop corp corps corr def dev dist distrib dists div econ educ elec equip exec fed fin found gen guar hous " +
@@ -116,7 +120,10 @@ export function findCitations(text) {
     }
     // "5 U.S. (1 Cranch) 137" and "(1 Cranch) 137" are one citation.
     if (before && start < before.end) continue;
-    found.push({ start, end, text: m[0], cites: [cite], name: cite.short ? "" : nameBefore(text, start) });
+    const name = cite.short ? "" : nameBefore(text, start);
+    // There may be a name that we could not read. Then no other citation can speak for this one.
+    const unread = !name && /\sv(?:s)?\.?\s/.test(text.slice(Math.max(before?.end ?? 0, start - 150), start));
+    found.push({ start, end, text: m[0], cites: [cite], name, unread });
   }
   for (const [n, x] of found.entries()) {
     // The year in brackets, but not that of the next sentence or the next citation.
@@ -124,7 +131,8 @@ export function findCitations(text) {
     const year = after.match(/^[^();]{0,40}\((?:[^()]{0,20}\s)?(1[789]\d\d|20\d\d)\)/);
     x.year = year ? Number(year[1]) : null;
   }
-  return found;
+  // "At mile 132 US 26 closes". Without full stops, there must be more that makes it a citation.
+  return found.filter((x) => x.cites.length > 1 || x.cites[0].short || x.name || x.unread || x.year || /[._–—-]/.test(x.text) || !/US/.test(x.text));
 }
 
 const SMALL = new Set("of the for and ex rel. rel et al. al on in de la du von & to".split(" "));
@@ -177,12 +185,14 @@ export function nameBefore(text, start) {
 const COMBINING = /[\u0300-\u036f]/g;
 // Some PDFs lose letters that are printed as one: "Chafn" is Chafin.
 const wordsOf = (name) => new Set(
-  name.replace(/\bU\.\s?S\.?(?=\s|$)/g, "United States").replace(/\bM['’](?=[A-Z])/g, "Mc").toLowerCase().normalize("NFD").replace(COMBINING, "")
+  name.replace(/\bU\.\s?S\.?(?=\s|$)/g, "United States").replace(/\bM['’](?=[A-Za-z])/g, "Mc").toLowerCase().normalize("NFD").replace(COMBINING, "")
     .replace(/['’.]/g, "").replace(/f(?:f?[il]|f)/g, "f").split(/[^a-z0-9]+/).filter((x) => x.length > 1)
-    .map((x) => SHORT[x] ?? x),
+    .flatMap((x) => (SHORT[x] ?? x).split(" ")),
 );
 
-const NOT_AN_INITIAL = new Set("of the and for inc co company corp llc ltd".split(" "));
+// "NBC" counts the "Company" of its name, and "NRDC" does not count the "Inc."
+const LITTLE_WORDS = new Set("of the and for".split(" "));
+const COMPANY_WORDS = new Set("of the and for inc company corp corporation llc ltd".split(" "));
 const alike = (x, y) => x === y || (x.length > 2 && y.startsWith(x)) || (y.length > 2 && x.startsWith(y));
 
 function sameParty(a, b) {
@@ -190,8 +200,8 @@ function sameParty(a, b) {
   const shared = [...left].filter((x) => [...right].some((y) => alike(x, y)));
   if (shared.some((x) => !COMMON.has(x))) return "yes";
   // "NLRB" and "National Labor Relations Board"
-  const initials = (words) => [...words].filter((x) => !NOT_AN_INITIAL.has(x)).map((x) => x[0]).join("");
-  if ([[left, right], [right, left]].some(([x, y]) => x.size && y.size > 1 && [...x].some((w) => w.length > 2 && w === initials(y)))) return "yes";
+  const initials = (words) => [LITTLE_WORDS, COMPANY_WORDS].map((out) => [...words].filter((x) => !out.has(x)).map((x) => x[0]).join(""));
+  if ([[left, right], [right, left]].some(([x, y]) => y.size > 1 && [...x].some((w) => w.length > 2 && initials(y).includes(w)))) return "yes";
   const telling = (words) => [...words].some((x) => !COMMON.has(x));
   if (telling(left) && telling(right)) return "no";
   return shared.length ? "yes" : "unclear";
@@ -273,6 +283,13 @@ function notFound(found, us, data) {
 /** Everything the page shows: one entry for each decision, in the order of the text. */
 export function checkText(text, data) {
   const results = findCitations(text).map((x) => ({ ...x, result: check(x, data) }));
+  // A citation without a name needs no remark if the text names the same decision elsewhere.
+  for (const x of results) {
+    const alone = !x.unread && x.result.problems.join() === "no name" && x.result.cases[0].us;
+    if (alone && results.some((y) => y.name && !y.result.problems.length && y.result.cases[0]?.us === alone && y.result.status === x.result.status)) {
+      x.result.problems = [];
+    }
+  }
   // "347 U.S., at 490" belongs to the last full citation of the same volume, if there is one.
   results.forEach((x, i) => {
     if (x.result.status !== "short") return;

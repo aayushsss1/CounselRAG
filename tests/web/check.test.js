@@ -114,6 +114,17 @@ test("a citation without a name says so", () => {
   assert.deepEqual(one("See 163 U.S. 537.").result, { ...one("Plessy v. Ferguson, 163 U.S. 537").result, problems: ["no name"] });
 });
 
+test("a citation without a name may rely on one that has it, but only on the same decision", () => {
+  const problems = (text) => checkText(text, data).map((x) => x.result.problems.join());
+  assert.deepEqual(problems("Brown v. Board of Education, 347 U.S. 483 (1954). See 347 U.S. 483."), ["", ""]);
+  // "Cmtys." is not known as a short form, so this name cannot be read.
+  assert.deepEqual(problems("Harlow v. Westbrook Cmtys. Project, 347 U.S. 483 (1954). Brown v. Board of Education, 347 U.S. 483 (1954)."), ["no name", ""]);
+  // Neither of these has a U.S. citation.
+  const more = load(`${CASES}|2020-05-29|140S1613|Kappa v. Lambda\n`, "", []);
+  const found = checkText("See 140 S. Ct. 1613 (2020). Zeta v. Eta, 140 S. Ct. 2603 (2020).", more);
+  assert.deepEqual(found.map((x) => x.result.problems.join()), ["no name", ""]);
+});
+
 test("other ways to write a citation", () => {
   for (const text of ["347 US 483", "347 U. S. 483", "347 U.S. ____, 74 S Ct 686", "347 U.S. ––––, 74 S.Ct. 686", "347 U.S. ––––, ––––, 74 S. Ct. 686", "98 L Ed 873", "347\u00a0U.S.\n483"]) {
     const found = checkText(`Brown v. Board of Education, ${text} (1954)`, data);
@@ -122,7 +133,7 @@ test("other ways to write a citation", () => {
 });
 
 test("things that are not citations of decisions", () => {
-  for (const text of ["42 U.S.C. § 1983", "42 U. S. C. 1983", "28 U.S. Code 1331", "410 F. Supp. 113", "He paid 5 U.S. dollars", "42 USC 1983", "He paid 500 USD 20 times", "in 40 US states", "17 USPQ 5", "35 How many"]) {
+  for (const text of ["42 U.S.C. § 1983", "42 U. S. C. 1983", "28 U.S. Code 1331", "410 F. Supp. 113", "He paid 5 U.S. dollars", "42 USC 1983", "He paid 500 USD 20 times", "in 40 US states", "At mile 132 US 26 closes", "17 USPQ 5", "35 How many"]) {
     assert.equal(findCitations(text).length, 0, text);
   }
 });
@@ -156,7 +167,10 @@ test("names are compared party by party", () => {
     ["Smith v. Board of Education", "Brown v. Board of Education", "one"],
     ["Smith v. Jones", "Brown v. Board of Education", "none"],
     ["Chafn v. Chafn", "Chafin v. Chafin", "both"],
-    ["M'Culloch v. Maryland", "McCulloch v. State of Maryland", "both"],
+    ["McCulloch v. Maryland", "M'culloch v. State of Maryland", "both"],
+    ["NBC v. United States", "National Broadcasting Co. v. United States", "both"],
+    ["Briggs v. Pa. R.R.", "Briggs v. Pennsylvania Railroad", "both"],
+    ["Smith v. N.Y. Cent. R.R. Co.", "Smith v. New York Central Railroad Company", "both"],
     ["Chevron v. NRDC", "Chevron U.S.A. Inc. v. Natural Resources Defense Council, Inc.", "both"],
     ["Smith v. Alpha Servs. Corp.", "Smith v. Alpha Services Corporation", "both"],
     ["Smith v. Envtl. Prods. Co.", "Smith v. Environmental Products Co.", "both"],

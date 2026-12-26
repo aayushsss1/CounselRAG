@@ -580,13 +580,14 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 | Test | Result |
 |---|---|
 | 23,102 full citations in 2,000 opinions | 93% found, 4.5% on a page with orders, 0.9% "no decision found" |
-| Any warning on these, nearly all false alarms | 3.3%. The most frequent is a name that differs in one party (1.4%) |
+| Any warning on these, nearly all false alarms | 3.0%. The most frequent is a name that differs in one party (1.1%) |
+| Found, but without a name in front that the page could read | 2.7% |
 | Invented name, volume and page | 97% get a warning, 2.9% are called an order, 2 of 5,000 pass |
 | Invented name on the page of a real decision | 98.6% get a warning, 0.7% are told that no name was read, 0.7% pass |
-| The same with names in short form, such as "Env't Prot. Servs." | 99.1% get a warning, 0.3% are told that no name was read, 0.6% pass |
+| The same with names in short form, such as "Env't Prot. Servs." | 98.9% get a warning, 0.5% are told that no name was read, 0.7% pass |
 | Real name with a wrong page | 97% get a warning, 2.6% are called an order, 2 of 5,000 pass |
 | Real citation with the year off by five | All get a warning |
-| Real and correct citation, name in full or in short form | None and 1 of 5,000 get a warning |
+| Real and correct citation, name in full or in short form | None and 3 of 5,000 get a warning |
 
 The invented citations are drawn at random from real names, volumes and pages. A chatbot may invent more believable ones, so this is not a measure of how many of those would be caught. The opinions are not briefs either: their citations are more careful, and the page's data comes partly from the same source.
 

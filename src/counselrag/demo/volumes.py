@@ -47,6 +47,7 @@ LISTED = (
     ("Little Sisters of the Poor Saints Peter and Paul Home v. Pennsylvania", date(2020, 7, 8),
      "591 U.S. 657"),
     ("Our Lady of Guadalupe School v. Morrissey-Berru", date(2020, 7, 8), "591 U.S. 732"),
+    ("Colorado Dept. of State v. Baca", date(2020, 7, 6), "140 S. Ct. 2316"),
     ("Trump v. Mazars USA, LLP", date(2020, 7, 9), "591 U.S. 848"),
     ("McGirt v. Oklahoma", date(2020, 7, 9), "591 U.S. 894"),
     ("Sharp v. Murphy", date(2020, 7, 9), "591 U.S. 977"),
@@ -125,7 +126,7 @@ def merge(decisions: list[tuple], more: Iterable[tuple[str, date, str]]) -> list
 
     known = {cite for x in recent for cite in x[2]}
     for name, day, cite in more:
-        if cite in known:
+        if cite in known and _pages([cite]):  # two decisions can share a page of the S. Ct.
             continue
         known.add(cite)
         last = windows.get(day, day)

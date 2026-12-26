@@ -42,8 +42,17 @@ const BLUEBOOK = {
   Insurance: "Ins.", International: "Int'l", Manufacturing: "Mfg.", National: "Nat'l", Products: "Prods.", Protection: "Prot.", Railroad: "R.R.",
   Railway: "Ry.", Relations: "Rels.", School: "Sch.", Schools: "Schs.", Service: "Serv.", Services: "Servs.", Society: "Soc'y", System: "Sys.",
   Telephone: "Tel.", Transportation: "Transp.", University: "Univ.",
+  Alabama: "Ala.", Arizona: "Ariz.", Arkansas: "Ark.", California: "Cal.", Colorado: "Colo.", Connecticut: "Conn.", Delaware: "Del.",
+  Florida: "Fla.", Georgia: "Ga.", Illinois: "Ill.", Indiana: "Ind.", Kansas: "Kan.", Kentucky: "Ky.", Louisiana: "La.", Maine: "Me.",
+  Maryland: "Md.", Massachusetts: "Mass.", Michigan: "Mich.", Minnesota: "Minn.", Mississippi: "Miss.", Missouri: "Mo.", Montana: "Mont.",
+  Nebraska: "Neb.", Nevada: "Nev.", "New Hampshire": "N.H.", "New Jersey": "N.J.", "New Mexico": "N.M.", "New York": "N.Y.",
+  "North Carolina": "N.C.", "North Dakota": "N.D.", Oklahoma: "Okla.", Oregon: "Or.", Pennsylvania: "Pa.", "Rhode Island": "R.I.",
+  "South Carolina": "S.C.", "South Dakota": "S.D.", Tennessee: "Tenn.", Texas: "Tex.", Vermont: "Vt.", Virginia: "Va.",
+  Washington: "Wash.", Wisconsin: "Wis.", Wyoming: "Wyo.",
 };
-const shorten = (name) => name.replace(/[A-Z][a-z]+/g, (x) => BLUEBOOK[x] ?? x);
+// A state that is a party by itself is written out: "Smith v. Pennsylvania".
+const shorten = (name) => name.split(" v. ").map((side) => (side in BLUEBOOK ? side
+  : side.replace(/(?:New|North|South|Rhode) [A-Z][a-z]+|[A-Z][a-z]+/g, (x) => BLUEBOOK[x] ?? x.split(" ").map((y) => BLUEBOOK[y] ?? y).join(" ")))).join(" v. ");
 const long = cases.filter((x) => shorten(x.name) !== x.name);
 const MADE_UP = {
   "invented name, volume and page": () => {

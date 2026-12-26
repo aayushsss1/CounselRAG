@@ -114,10 +114,7 @@ function show(text) {
   const entries = new Map();
   const entryOf = results.map((x, i) => {
     if (x.of !== undefined) return null;
-    // A citation without a name joins the same decision if the text names it elsewhere.
-    const named = x.result.problems.includes("no name") && x.result.problems.length === 1 &&
-      results.find((y) => y.name && y.result.status === x.result.status && y.result.cases[0].us === x.result.cases[0].us && !y.result.problems.length);
-    const said = explain(named || x);
+    const said = explain(x);
     // The same decision with the same finding gets one card, however often it is cited.
     const key = JSON.stringify([CERTAIN.has(x.result.status) ? x.result.cases[0].us || short(x) : short(x), said.heading, said.details]);
     if (!entries.has(key)) entries.set(key, { x, said, places: [], id: entries.size });
