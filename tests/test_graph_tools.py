@@ -1,13 +1,12 @@
 """The graph tools, on the ten invented decisions of ``test_graph_store``."""
 
 import json
-from dataclasses import asdict
 from datetime import date
 
 import pytest
 from test_graph_store import CASES, LATER, OPINIONS, OWN, UNNAMED, load, write
 
-from counselrag.graph.tools import RESULTS, UNKNOWN_TYPE, GraphTools, _places
+from counselrag.graph.tools import RESULTS, UNKNOWN_TYPE, GraphTools, _places, as_json
 
 
 @pytest.fixture(scope="module")
@@ -35,6 +34,7 @@ def test_it_works_without_overrulings(tmp_path):
     [
         ("716 S. Ct. 1138", "a", "citation"),
         ("735 L. Ed. 2d 147", "e", "citation"),
+        ("Beta v. Alpha, 735 L.Ed.2d 147 (1930)", "e", "citation and name"),
         ("770 U.S. 10", "b", "citation"),
         ("770 us 10", "b", "citation"),
         ("770 U. S., 10, 14 (1910)", "b", "citation"),
@@ -129,36 +129,55 @@ def test_an_overruling_joins_both_signals(tools):
 
 
 @pytest.mark.parametrize(
-    ("as_of", "passages"),
-    [("1930-02-28", []), ("1930-03-01", [1]), ("1940-02-28", [1]), ("1940-03-01", [2])],
+    ("as_of", "decisions"), [("1930-02-28", []), ("1930-03-01", ["e"]), ("1940-03-01", ["e"])]
 )
-def test_nothing_later_than_the_date_is_shown(tools, as_of, passages):
+def test_the_date_of_the_overruling_decides(tools, as_of, decisions):
     [answer] = tools.overruling_records("a", as_of=as_of)
-    assert [x.evidence_total for x in answer.results] == passages
-    assert answer.total == len(passages) and answer.notes == []
+    assert ids(answer) == decisions and answer.total == len(decisions) and answer.notes == []
+    for record in answer.results:
+        assert [x.decided for x in record.evidence] == ["1930-03-01", "1940-03-01"]
+        assert not record.reported_later
 
 
-def test_an_overruling_known_only_from_a_later_opinion(tmp_path):
+def test_an_overruling_reported_later_still_counts(tmp_path):
     write(tmp_path, [LATER])
     tools = GraphTools(load(tmp_path))
-    [record] = tools.overruling_records("a")[0].results
-    assert (record.case_id, record.scope, record.evidence[0].signal) == (
-        "e",
-        "whole",
-        "later opinion",
-    )
-    # In 1935 it had happened, but nothing written by then says so.
-    [then] = tools.overruling_records("a", as_of="1935-01-01")
-    assert (then.total, then.results, then.notes) == (0, [], [])
+    [record] = tools.overruling_records("a", as_of="1935-01-01")[0].results
+    assert (record.case_id, record.scope, record.reported_later) == ("e", "whole", True)
+    assert [(x.signal, x.decided) for x in record.evidence] == [("later opinion", "1940-03-01")]
+    assert not tools.overruling_records("a", as_of="1940-03-01")[0].results[0].reported_later
+    [before] = tools.overruling_records("a", as_of="1930-02-28")
+    assert (before.total, before.results, before.notes) == (0, [], [])
 
 
-def test_an_overruling_by_an_unnamed_decision(tools):
-    [answer] = tools.overruling_records("b")
-    assert [(x.case_id, x.decided) for x in answer.results] == [(None, None)]
-    assert answer.notes == [
-        "An opinion says it was overruled without naming the decision that did it."
+def test_passages_from_before_the_date_come_first(tmp_path):
+    surer = LATER | {"opinion_id": "h/0", "confidence": 1.0}
+    write(tmp_path, [surer, LATER])
+    [record] = GraphTools(load(tmp_path)).overruling_records("a", as_of="1950-01-01")[0].results
+    assert [x.case_id for x in record.evidence] == ["f", "h"]
+
+
+def test_an_overruling_by_an_unnamed_decision_has_no_date(tools):
+    unknown = "An opinion says it was overruled, but not by which decision, so the date is unknown."
+    [answer] = tools.overruling_records("b", as_of="1950-03-01")
+    assert [(x.case_id, x.decided, x.reported_later) for x in answer.results] == [
+        (None, None, False)
     ]
-    assert tools.overruling_records("b", as_of="1949-01-01")[0].notes == []
+    assert answer.notes == [unknown]
+    [earlier] = tools.overruling_records("b", as_of="1949-01-01")
+    assert earlier.results[0].reported_later and earlier.notes == [
+        unknown,
+        "That opinion is from after the date asked about, so it may not have happened by then.",
+    ]
+
+
+def test_an_unnamed_overruling_does_not_hint_at_one_after_the_date(tmp_path):
+    named = OWN | {"overruled": "b", "overruling": "g", "opinion_id": "g/0"}
+    write(tmp_path, [named, UNNAMED | {"opinion_id": "h/0"}])
+    tools = GraphTools(load(tmp_path))
+    [before] = tools.overruling_records("b", as_of="1949-01-01")
+    assert (before.total, before.results, before.notes) == (0, [], [])
+    assert ids(tools.overruling_records("b", as_of="1950-03-01")[0]) == ["g", None]
 
 
 def test_a_date_after_the_end_of_the_collection_is_said(tools):
@@ -184,9 +203,16 @@ def test_places_are_divided_fairly():
     assert sum(_places([1] * 30)) == RESULTS
 
 
-def test_every_answer_can_be_sent_as_json(tools):
-    answers = [
-        *tools.find_case(["Alpha v. Beta", "Nobody"]), *tools.citing_cases(["a", "zz"]),
-        *tools.cited_cases("e"), *tools.overruling_records(["a", "b"]),
-    ]  # fmt: skip
-    assert json.loads(json.dumps([asdict(x) for x in answers]))[0]["candidates"][0]["year"] == 1900
+def test_json_is_short_and_loses_nothing(tools):
+    [found, nobody] = json.loads(as_json(tools.find_case(["Rhombus", "Xylophone v. Quagmire"])))
+    assert found["candidates"] == [
+        {"case_id": "h", "name": "RHOMBUS v. LAMBDA", "year": 2019, "found_by": "part of the name"}
+    ]  # its citation is not known
+    assert nobody["notes"] and "candidates" not in nobody
+    [first, second] = json.loads(as_json(tools.citing_cases(["a", "b"])))
+    assert all("name" in x for x in first["results"])
+    assert second["results"][0]["case_id"] == "e" and "name" not in second["results"][0]
+    [none] = json.loads(as_json(tools.overruling_records("h")))
+    assert none == {"case_id": "h", "name": "RHOMBUS v. LAMBDA", "total": 0}
+    [record] = json.loads(as_json(tools.overruling_records("a")))[0]["results"]
+    assert record["name"] == "BETA v. ALPHA" and "name" not in record["evidence"][0]

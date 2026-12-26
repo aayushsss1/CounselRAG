@@ -1,13 +1,14 @@
 """The graph tools that every model gets: find a case, see who cites it, and what overruled it.
 
-The answers are plain data for a model to read, so ``dataclasses.asdict`` and ``json.dumps`` are
-enough to pass them on. What the graph does not know is said in ``notes`` or in the field
-itself, never left for the model to guess. Dates are written as 1954-05-17.
+The answers are plain data, and ``as_json`` writes them for a model to read. What the graph does
+not know is said in ``notes`` or in the field itself, never left for the model to guess. Dates
+are written as 1954-05-17.
 """
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date
 
 from ..ingest.sources import CUTOFF
@@ -78,6 +79,7 @@ class Overruling:
     scope: str
     evidence: list[Evidence]
     evidence_total: int
+    reported_later: bool  # every passage is from after the ``as_of`` date
 
 
 @dataclass(frozen=True)
@@ -147,23 +149,28 @@ class GraphTools:
     ) -> list[Answer[Overruling]]:
         """The decisions known to have overruled each case, the best supported first.
 
-        With ``as_of``, both the overruling and the passage that reports it must be from that day
-        or before. So an overruling that only a later opinion mentions is left out, without a
-        note, because the note itself would give away what came later.
+        ``as_of`` is about when a decision was overruled, not about when an opinion said so. If
+        an opinion of 1960 reports an overruling of 1940, the answer for 1950 has it, marked
+        ``reported_later``. An overruling after ``as_of`` is left out without a trace.
         """
         if not self._graph.has_overrulings:
             raise RuntimeError("This graph was built without overruling records.")
         last = _day(as_of) or date.max
 
         def one(case: Case) -> tuple[list[Overruling], list[str]]:
+            said = self._graph.overrulings(case.case_id)
+            left_out = any(x.overruling and self._day_of(x.overruling) > last for x in said)
             by = defaultdict(list)
-            for said in self._graph.overrulings(case.case_id):
-                days = [self._cases[i].decided for i in (said.said_in, said.overruling) if i]
-                if max(days) <= last:
-                    by[said.overruling].append(said)
+            for x in said:
+                if x.overruling:
+                    shown = self._day_of(x.overruling) <= last
+                else:  # a later passage that names no decision may mean the one left out
+                    shown = not left_out or self._day_of(x.said_in) <= last
+                if shown:
+                    by[x.overruling].append(x)
             order = sorted(by, key=lambda i: (i is None, -max(x.confidence for x in by[i]), i))
-            notes = ["An opinion says it was overruled without naming the decision that did it."]
-            return [self._overruling(i, by[i]) for i in order], notes if None in by else []
+            records = [self._overruling(i, by[i], last) for i in order]
+            return records, _about_unnamed(records)
 
         return self._answers(case_ids, one, _after_the_end(_day(as_of)))
 
@@ -220,8 +227,14 @@ class GraphTools:
             )
         return [entry for _, entry in sorted(entries, key=lambda x: x[0])]
 
-    def _overruling(self, case_id: str | None, said: list[Statement]) -> Overruling:
-        said = sorted(said, key=lambda x: (x.said_in != case_id, -x.confidence))
+    def _day_of(self, case_id: str) -> date:
+        return self._cases[case_id].decided
+
+    def _overruling(self, case_id: str | None, said: list[Statement], last: date) -> Overruling:
+        def order(x: Statement) -> tuple:
+            return x.said_in != case_id, self._day_of(x.said_in) > last, -x.confidence
+
+        said = sorted(said, key=order)
         # The decision's own words say best how much it overruled.
         own = [x for x in said if x.said_in == case_id]
         scopes = {x.scope for x in own or said} - {"unclear"}
@@ -246,7 +259,29 @@ class GraphTools:
                 for x in said[:PASSAGES]
             ],
             len(said),
+            all(self._day_of(x.said_in) > last for x in said),
         )
+
+
+def as_json(answers: list[Found] | list[Answer]) -> str:
+    """The answers of one call, in few characters because a model may read only so many. Empty
+    fields are left out, and the name of a case is written once and not again beside its id."""
+    named = set()
+
+    def short(value):
+        if isinstance(value, list):
+            return [short(x) for x in value]
+        if not isinstance(value, dict):
+            return value
+        kept = {k: v for k, v in value.items() if v not in (None, "", []) and v is not False}
+        if kept.get("case_id") in named:
+            kept.pop("name", None)
+        elif "name" in kept:
+            named.add(kept.get("case_id"))
+        return {k: short(v) for k, v in kept.items()}
+
+    answers = [short(asdict(x)) for x in answers]
+    return json.dumps(answers, ensure_ascii=False, separators=(",", ":"))
 
 
 def _several(values: Iterable[str] | str) -> list[str]:
@@ -261,6 +296,15 @@ def _day(value: date | str | None) -> date | None:
 def _after_the_end(day: date | None) -> list[str]:
     late = day and day > date.fromisoformat(CUTOFF)
     return [f"The collection ends on {CUTOFF}. Anything later is unknown."] if late else []
+
+
+def _about_unnamed(records: list[Overruling]) -> list[str]:
+    unnamed = [x for x in records if x.case_id is None]
+    if not unnamed:
+        return []
+    note = "An opinion says it was overruled, but not by which decision, so the date is unknown."
+    later = "That opinion is from after the date asked about, so it may not have happened by then."
+    return [note, later] if unnamed[0].reported_later else [note]
 
 
 def _type(opinion_type: str) -> str:
