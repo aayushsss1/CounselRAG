@@ -27,9 +27,17 @@ VOLUMES = {
     574: (f"{_SITE}574BV.pdf", "32146f01f013a06ea8c21348ae8aa0bcb95c8d1ddca77d3fb819824172460507",
           date(2014, 10, 1), date(2015, 3, 31), 801),
 }  # fmt: skip
-# Decisions of the last weeks that CourtListener's table lacks, from the Court's own list for the
-# 2019 term: https://www.supremecourt.gov/opinions/slipopinion/19
+# Decisions that CourtListener's table lacks, or that are hard to match by name. The first six are
+# from the Court's bound volumes, and the others from its own list for the 2019 term:
+# https://www.supremecourt.gov/opinions/slipopinion/19
 LISTED = (
+    ("Kansas v. Nebraska", date(2015, 2, 24), "574 U.S. 445"),
+    ("North Carolina State Bd. of Dental Examiners v. FTC", date(2015, 2, 25), "574 U.S. 494"),
+    ("Direct Marketing Assn. v. Brohl", date(2015, 3, 3), "575 U.S. 1"),
+    ("Duncan v. Owens", date(2016, 1, 20), "577 U.S. 189"),
+    ("Duncan v. Owens", date(2016, 1, 20), "136 S. Ct. 651"),  # too short to pass for a decision
+    ("James v. City of Boise", date(2016, 1, 25), "577 U.S. 306"),
+    ("Montana v. Wyoming", date(2016, 3, 21), "577 U.S. 423"),
     ("Maine Community Health Options v. United States", date(2020, 4, 27), "590 U.S. 296"),
     ("United States Forest Service v. Cowpasture River Preservation Assn.", date(2020, 6, 15),
      "590 U.S. 604"),
@@ -115,7 +123,11 @@ def merge(decisions: list[tuple], more: Iterable[tuple[str, date, str]]) -> list
             and same_name(plain, _plain(x[0])) == how
         ]
 
+    known = {cite for x in recent for cite in x[2]}
     for name, day, cite in more:
+        if cite in known:
+            continue
+        known.add(cite)
         last = windows.get(day, day)
         found = same(name, day, last, "both")
         if not found and "United States" not in name:  # "Riley v. Cal. United States"
@@ -143,4 +155,5 @@ def merge(decisions: list[tuple], more: Iterable[tuple[str, date, str]]) -> list
 
 
 def _pages(citations: Iterable[str]) -> set[str]:
-    return {x for x in citations if " U.S. " in x}
+    """Without "2014 U.S. LEXIS 3991", which is a number in a database."""
+    return {x for x in citations if re.fullmatch(r"\d+ U\.S\. \d+", x)}

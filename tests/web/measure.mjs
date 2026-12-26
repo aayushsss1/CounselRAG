@@ -1,6 +1,6 @@
 // How good is the checker? node tests/web/measure.mjs BRIEFS.jsonl
 //
-// The first part runs it over real opinions, one {"text", "year"} on each line. Nearly all their
+// The first part runs it over real opinions, which `python -m counselrag.demo.sample BRIEFS.jsonl` draws. Nearly all their
 // citations are right, so most warnings are false alarms. The second part makes up citations.
 import fs from "node:fs";
 
@@ -17,7 +17,9 @@ if (process.argv[2]) {
   const all = texts.flatMap((x) => checkText(x, data)).map((x) => x.result).filter((x) => x.status !== "short");
   console.log(`${texts.length} opinions, ${all.length} full citations, ${Math.round(performance.now() - start)} ms`);
   console.log(count(all.map((x) => (x.status === "overruled" ? "found" : x.status))));
-  console.log("warnings on found ones", count(all.flatMap((x) => x.problems ?? [])));
+  console.log("remarks on found ones", count(all.flatMap((x) => x.problems)));
+  const warned = all.filter((x) => ["not found", "other name", "inside"].includes(x.status) || x.problems.some((p) => p !== "no name"));
+  console.log(`${warned.length} get a warning of any kind, ${(100 * warned.length / all.length).toFixed(1)}%`);
 }
 
 let seed = 20261226;
@@ -32,6 +34,17 @@ const cases = read("cases.txt").split("\n").filter((x) => /^\d/.test(x)).map((x)
 }).filter((x) => x.volume <= 572 && / v\. /.test(x.name));
 const pick = () => cases[random(cases.length)];
 const party = (x, side) => x.name.split(" v. ")[side];
+// As lawyers write names (Bluebook, table T6). Kept apart from the list in check.js on purpose.
+const BLUEBOOK = {
+  Association: "Ass'n", Board: "Bd.", Building: "Bldg.", Commission: "Comm'n", Commissioner: "Comm'r", Company: "Co.", Construction: "Constr.",
+  Corporation: "Corp.", County: "Cnty.", Department: "Dep't", Development: "Dev.", Distributing: "Distrib.", District: "Dist.", Education: "Educ.",
+  Electric: "Elec.", Environmental: "Env't", Equipment: "Equip.", Federal: "Fed.", Government: "Gov't", Hospital: "Hosp.", Industries: "Indus.",
+  Insurance: "Ins.", International: "Int'l", Manufacturing: "Mfg.", National: "Nat'l", Products: "Prods.", Protection: "Prot.", Railroad: "R.R.",
+  Railway: "Ry.", Relations: "Rels.", School: "Sch.", Schools: "Schs.", Service: "Serv.", Services: "Servs.", Society: "Soc'y", System: "Sys.",
+  Telephone: "Tel.", Transportation: "Transp.", University: "Univ.",
+};
+const shorten = (name) => name.replace(/[A-Z][a-z]+/g, (x) => BLUEBOOK[x] ?? x);
+const long = cases.filter((x) => shorten(x.name) !== x.name);
 const MADE_UP = {
   "invented name, volume and page": () => {
     const [a, b, c] = [pick(), pick(), pick()];
@@ -40,6 +53,10 @@ const MADE_UP = {
   "invented name on the page of a real decision": () => {
     const [a, b, c] = [pick(), pick(), pick()];
     return `${party(a, 0)} v. ${party(b, 1)}, ${c.volume} U.S. ${c.page} (${c.year})`;
+  },
+  "the same with a name in short form": () => {
+    const [a, b, c] = [long[random(long.length)], long[random(long.length)], pick()];
+    return `${shorten(`${party(a, 0)} v. ${party(b, 1)}`)}, ${c.volume} U.S. ${c.page} (${c.year})`;
   },
   "real name and year, wrong page": () => {
     const [a, b] = [pick(), pick()];
@@ -53,13 +70,17 @@ const MADE_UP = {
     const a = pick();
     return `${a.name}, ${a.volume} U.S. ${a.page} (${a.year})`;
   },
+  "real and correct, name in short form": () => {
+    const a = long[random(long.length)];
+    return `${shorten(a.name)}, ${a.volume} U.S. ${a.page} (${a.year})`;
+  },
 };
 for (const [kind, make] of Object.entries(MADE_UP)) {
   const results = Array.from({ length: 5000 }, () => {
     const found = findCitations(`As held in ${make()}, this is so.`);
     if (found.length !== 1) return "not read as one citation";
     const x = check(found[0], data);
-    if (x.status === "overruled" || x.status === "found") return x.problems.length ? "found, with a warning" : "found, no warning";
+    if (x.status === "overruled" || x.status === "found") return x.problems.length ? (x.problems.join() === "no name" ? "found, says that no name was read" : "found, with a warning") : "found, no warning";
     return x.status;
   });
   console.log(kind, count(results));

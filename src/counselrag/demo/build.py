@@ -17,12 +17,15 @@ import duckdb
 
 from ..ingest import official_table
 from ..ingest.fetch import download
+from ..ingest.match import same_name
 from ..ingest.official_table import Row, read_pdf
 from ..ingest.sources import CUTOFF
 from . import volumes
 
 LONG = 3000  # characters. An uncited row this long is a decision, and a shorter one an order.
 LAST_VOLUME = 591  # of the U.S. Reports. Higher numbers in the source are mistakes.
+# The second series of the Lawyers' Edition starts here. The source also gives it to 910 older rows.
+SECOND_SERIES = date(1956, 10, 1)
 _CITE = re.compile(r"(\d+) (U\.S\.|S\. Ct\.|L\. Ed\.(?: 2d)?) (\d+)")
 _SHORT = {"U.S.": "", "S. Ct.": "S", "L. Ed.": "L", "L. Ed. 2d": "M"}
 
@@ -39,7 +42,9 @@ def case_lines(rows: Iterable[tuple[str, date, list[str]]]) -> list[str]:
             if m := _CITE.fullmatch(cite):
                 if m[2] == "U.S." and not 1 <= int(m[1]) <= LAST_VOLUME:
                     continue
-                found[_SHORT[m[2]]].add((int(m[1]), int(m[3])))
+                old = isinstance(decided, date) and decided < SECOND_SERIES
+                reporter = "L. Ed." if old and m[2] == "L. Ed. 2d" else m[2]
+                found[_SHORT[reporter]].add((int(m[1]), int(m[3])))
         others = [f"{v}{kind}{p}" for kind in "SLM" for v, p in sorted(found[kind])]
         name = " ".join(name.replace("|", " ").split())
         for volume, page in sorted(found[""]) or ([(0, 0)] if others else []):
@@ -75,6 +80,34 @@ def overruled_list(table: Iterable[Row], notices: Iterable[dict]) -> list[dict]:
     replaced = {(x["cite"], x["replaces"]) for x in notices if x.get("replaces")}
     found = [x for x in found if (x["cite"], x["year"]) not in replaced]
     return found + [{k: v for k, v in x.items() if k != "replaces"} for x in notices]
+
+
+def moved(entries: Iterable[dict], decisions: Iterable[tuple[str, date, list[str]]]) -> list[dict]:
+    """Entries whose printed page is not where the decision starts, once more with the right page.
+
+    The table has misprints. If no decision of that name is on the page, but exactly one of that
+    volume and year has the name, that one is meant. The printed citation stays in the list too,
+    because others may copy it."""
+    places = defaultdict(list)
+    for name, decided, citations in decisions:
+        for cite in citations:
+            if m := _CITE.fullmatch(cite):
+                if m[2] == "U.S.":
+                    places[int(m[1])].append((cite, name, int(str(decided)[:4])))
+    found = []
+    for x in entries:
+        near = places[int(x["cite"].split()[0])]
+        if any(
+            cite == x["cite"] and same_name(x["name"], name) != "none" for cite, name, _ in near
+        ):
+            continue
+        meant = {
+            cite for cite, name, year in near
+            if year == x["decided"] and same_name(x["name"], name) == "both"
+        }  # fmt: skip
+        if len(meant) == 1:
+            found.append({**x, "cite": meant.pop(), "printed": x["cite"]})
+    return found
 
 
 def split(rows: list[tuple], more: dict[int, list[str]]) -> tuple[list[tuple], set]:
@@ -122,17 +155,23 @@ def main() -> None:
     for volume, file in books.items():
         front = read_pdf(file.read_bytes())[:200]
         more += volumes.decisions_in(volumes.table_of_cases(front), volume)
-    cases = case_lines(volumes.merge(decisions, more))
+    decisions = volumes.merge(decisions, more)
+    cases = case_lines(decisions)
     decided = {tuple(map(int, line.split("|")[0].split())) for line in cases if line[0] != "|"}
     table = official_table.parse_table(official_table.find_table(read_pdf(table_file.read_bytes())))
     notices = json.loads((args.web / "notices.json").read_text("utf-8"))
     overruled = overruled_list(table, notices)
+    corrected = moved(overruled, decisions)
     orders = pages - decided
     (out / "cases.txt").write_text("\n".join(cases) + "\n", "utf-8")
     (out / "orders.txt").write_text("\n".join(order_lines(orders)) + "\n", "utf-8")
-    (out / "overruled.json").write_text(json.dumps(overruled, ensure_ascii=False), "utf-8")
-    print(f"{len(cases)} decisions, {len(orders)} pages with orders only")
-    print(f"{len(overruled)} overruled decisions, {len(notices)} of them from notices.json")
+    (out / "overruled.json").write_text(
+        json.dumps(overruled + corrected, ensure_ascii=False), "utf-8"
+    )
+    distinct = {line.split("|", 1)[1] for line in cases}  # some start on several pages
+    print(f"{len(distinct)} decisions, {len(orders)} pages with orders only")
+    print(f"{len(overruled)} overrulings, {len(notices)} of them from notices.json")
+    print(f"{len(corrected)} printed with a page where the decision does not start")
     for file in sorted(out.iterdir()):
         print(f"{file.name}: {file.stat().st_size / 1e6:.2f} MB")
 

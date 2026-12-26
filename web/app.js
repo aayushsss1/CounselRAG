@@ -37,41 +37,51 @@ const link = (us) => `https://www.courtlistener.com/c/U.S./${us.replace(" U.S. "
 
 /** What to say about a citation: how serious it is, a heading and the details. */
 function explain(x) {
-  const { status, case: found, cases, records = [], problems = [] } = x.result;
+  const { status, cases, problems } = x.result;
+  const [found] = cases;
   const details = [];
+  // The page may be wrong, but the reader should still hear what became of the decision that is there.
+  const fates = cases.flatMap((c) => c.records.map((r) =>
+    `“${c.name}” was ${r.kind === "abandoned" ? "abandoned" : "overruled"}${r.part ? " in part" : ""} by ${r.by}, ${r.by_cite} (${r.year}).`));
+  if (problems.includes("no name")) details.push("We could not read a case name in front of this citation, so we only looked up the page.");
   if (problems.includes("year")) details.push(`Your text says ${x.year}. This decision is from ${found.decided.slice(0, 4)}.`);
   if (problems.includes("name")) details.push(`Your text calls it “${x.name}”. We know the decision on that page as “${found.name}”.`);
   if (problems.includes("shared")) details.push("Several decisions start on this page, and your text gives no name. We show one of them.");
   if (problems.includes("parallel")) details.push("The parallel citations don't all lead to this decision.");
   if (status === "overruled") {
+    const { records } = found;
     const whole = records.filter((r) => !r.part);
     const left = records.every((r) => r.kind === "abandoned");
     const heading = left ? (whole.length ? "Abandoned" : "Partly abandoned") : whole.length ? "Overruled" : "Overruled in part";
     return { level: whole.length ? "bad" : "partly", heading, details, records };
   }
   if (status === "found") {
+    if (problems.length === 1 && problems[0] === "no name") return { level: "unknown", heading: "Found, but no name to compare", details };
     if (details.length) return { level: "check", heading: "Check the details", details };
     return { level: "fine", heading: "Found, no overruling in our list", details };
   }
   const messages = {
-    "not found": ["check", "No decision found here", "No decision or order that we know of is on this page. The citation may have a typing mistake, or the case may not exist."],
-    "other name": ["check", "Another case is on this page", `We know this page for ${(cases ?? []).slice(0, 3).map((c) => `“${c.name}”`).join(" and ")}.`],
+    "not found": ["check", "No decision found here", "No decision or order that we know of starts on this page. The citation may have a mistake, our list may have a gap, or the case may not exist."],
+    "other name": ["check", "Another case is on this page", `We know this page for ${cases.slice(0, 3).map((c) => `“${c.name}”`).join(" and ")}.`],
     inside: ["check", "Not the first page", `“${found?.name}” starts at ${found?.us}. If you mean that decision, cite its first page.`],
     order: ["unknown", "An order, not a decision", "This page has only orders, such as refusals to hear a case. We don't check their names."],
-    "maybe order": ["unknown", "Not checked: probably an order", "Pages after 800 in volumes since 2014 are orders, such as refusals to hear a case. We don't have a list of them."],
+    "maybe order": ["unknown", "Not checked: probably an order", "In volumes since 2014, pages after 800 are mostly orders, such as refusals to hear a case. We don't have a list of them."],
     "after the end": ["unknown", "Not checked: after July 2020", "This citation is from after our collection ends."],
     "no page": ["unknown", "Not checked: no page number", "The citation leaves the page blank."],
     "unknown reporter page": ["unknown", "Not checked", "We only know this decision's other citations. Try the one from the U.S. Reports."],
+    short: ["unknown", "Short citation only", `Your text gives no full citation for this.${found ? ` The page is probably in ${cases.slice(0, 3).map((c) => `“${c.name}”`).join(" or ")}, ${found.us}.` : ""}`],
   };
   const [level, heading, text] = messages[status];
-  return { level, heading, details: [text] };
+  return { level, heading, details: [text, ...fates] };
 }
 
 const ORDER = { bad: 0, partly: 1, check: 2, unknown: 3, fine: 4 };
 
+const CERTAIN = new Set(["overruled", "found", "inside"]); // where we say which decision is meant
+
 function card(entry) {
   const { x, said, places } = entry;
-  const found = x.result.case;
+  const found = CERTAIN.has(x.result.status) ? x.result.cases[0] : null;
   const title = found?.name || x.name || short(x);
   const node = element("article", { className: `card ${said.level}`, id: `card-${entry.id}` },
     element("p", { className: "tag", textContent: said.heading }),
@@ -85,9 +95,9 @@ function card(entry) {
     node.append(element("p", {}, `${verb}${r.part ? " in part" : ""} by `, element("strong", { textContent: r.by }), `, ${r.by_cite} (${r.year}).`));
     if (r.quote) node.append(element("blockquote", {}, `“${r.quote.replace(/“|”/g, "’")}” `, element("a", { href: r.url, rel: "noreferrer", target: "_blank", textContent: "Read it" })));
     if (r.note) node.append(element("p", { className: "note", textContent: r.note }));
-    if (r.source === "table") node.append(element("p", { className: "note" }, "Source: ", element("a", { href: "https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf", rel: "noreferrer", target: "_blank", textContent: "official table, 2022" })));
+    if (r.source === "table") node.append(element("p", { className: "note" }, "Source: ", element("a", { href: "https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf", rel: "noreferrer", target: "_blank", textContent: "official table, 2022" }), r.printed ? `, which prints ${r.printed}` : ""));
   }
-  const jump = element("button", { className: "jump", textContent: places.length > 1 ? `Cited ${places.length} times. Show the next` : "Show in text" });
+  const jump = element("button", { className: "jump", textContent: places.length > 1 ? `Cited ${places.length} times. Show the next` : "Show in text", ariaLabel: places.length > 1 ? `${title}: cited ${places.length} times. Show the next in the text` : `Show ${title} in the text` });
   let next = 0;
   jump.addEventListener("click", () => {
     const mark = $(`mark-${places[next++ % places.length]}`);
@@ -103,10 +113,13 @@ function show(text) {
   const results = checkText(text, data);
   const entries = new Map();
   const entryOf = results.map((x, i) => {
-    if (x.result.status === "short") return null;
-    const said = explain(x);
+    if (x.of !== undefined) return null;
+    // A citation without a name joins the same decision if the text names it elsewhere.
+    const named = x.result.problems.includes("no name") && x.result.problems.length === 1 &&
+      results.find((y) => y.name && y.result.status === x.result.status && y.result.cases[0].us === x.result.cases[0].us && !y.result.problems.length);
+    const said = explain(named || x);
     // The same decision with the same finding gets one card, however often it is cited.
-    const key = JSON.stringify([x.result.case?.us ?? short(x), said.heading, said.details]);
+    const key = JSON.stringify([CERTAIN.has(x.result.status) ? x.result.cases[0].us || short(x) : short(x), said.heading, said.details]);
     if (!entries.has(key)) entries.set(key, { x, said, places: [], id: entries.size });
     entries.get(key).places.push(i);
     return entries.get(key);
@@ -122,7 +135,7 @@ function show(text) {
   $("summary").textContent = sorted.length
     ? `${sorted.length} ${sorted.length === 1 ? "citation" : "different citations"}: ${parts.filter(([n]) => n).map(([n, what]) => `${n} ${what}`).join(", ")}`
     : "No Supreme Court citations found";
-  $("caution").textContent = sorted.length ? "“Nothing found” doesn't mean a decision is still good law. See the notes below." : "This page looks for citations such as 347 U.S. 483, 74 S. Ct. 686 or 1 Cranch 137.";
+  $("caution").textContent = sorted.length ? "“Nothing found” doesn't mean a decision is still good law. See the notes below." : "This page looks for citations such as 347 U.S. 483, 347 US 483, 74 S. Ct. 686 or 1 Cranch 137.";
   const fine = sorted.filter((x) => x.said.level === "fine");
   const rest = sorted.filter((x) => x.said.level !== "fine");
   $("cards").replaceChildren(...rest.map(card));
@@ -134,7 +147,7 @@ function show(text) {
   let at = 0;
   results.forEach((x, i) => {
     const entry = entryOf[i];
-    parts2.push(text.slice(at, x.start), element("mark", { id: `mark-${i}`, className: entry?.said.level ?? "unknown", title: entry?.said.heading ?? "Short citation without a full one before it", textContent: text.slice(x.start, x.end) }));
+    parts2.push(text.slice(at, x.start), element("mark", { id: `mark-${i}`, className: entry.said.level, title: entry.said.heading, textContent: text.slice(x.start, x.end) }));
     at = x.end;
   });
   parts2.push(text.slice(at));
@@ -144,17 +157,22 @@ function show(text) {
   $("results").scrollIntoView({ block: "start" });
 }
 
+const LITTLE = 200; // characters on a page. Courts stamp about a hundred on every page, also on scans.
+
 async function readPdf(file) {
   const pdfjs = await import("./vendor/pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
-  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
   const pages = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     $("message").textContent = `Reading page ${n} of ${pdf.numPages}…`;
     const { items } = await (await pdf.getPage(n)).getTextContent();
     pages.push(items.map((x) => x.str + (x.hasEOL ? "\n" : "")).join(""));
   }
-  return pages.join("\n\n");
+  const empty = pages.filter((x) => x.replace(/\s+/g, " ").length < LITTLE).length;
+  const note = empty === pages.length ? "This PDF seems to be a scan without text. This page can't read pictures of pages."
+    : empty ? `${empty} of ${pages.length} pages have hardly any text. If they are scans, their citations were not read.` : "";
+  return [pages.join("\n\n"), note];
 }
 
 $("check").addEventListener("click", () => show($("text").value));
@@ -167,10 +185,11 @@ $("file").addEventListener("change", async (event) => {
   const [file] = event.target.files;
   event.target.value = "";
   if (!file) return;
+  $("results").hidden = true; // those of an earlier text
   try {
-    const text = /\.pdf$/i.test(file.name) || file.type === "application/pdf" ? await readPdf(file) : await file.text();
+    const [text, note] = /\.pdf$/i.test(file.name) || file.type === "application/pdf" ? await readPdf(file) : [await file.text(), ""];
     $("text").value = text;
-    $("message").textContent = text.trim().length > 50 ? "" : "This PDF seems to be a scan without text. This page can't read pictures of pages.";
+    $("message").textContent = text.trim() ? note : note || "This file has no text.";
     await ready;
     if (data && text.trim()) show(text);
   } catch {

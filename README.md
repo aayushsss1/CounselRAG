@@ -117,7 +117,7 @@ Without `--keywords-only`, `check_search` compares keywords, vectors and reranki
 
 ### Check a brief
 
-Paste a legal text or open a PDF, and the page finds every U.S. Supreme Court citation in it. It shows which decisions were overruled, with the source, and which citations match no decision, as happens with ones made up by a chatbot. It runs in the browser without a language model, and the text is never sent anywhere.
+Paste a legal text or open a PDF, and the page finds the U.S. Supreme Court citations in it. It shows which decisions were overruled, with the source, and which citations match no decision, as happens with ones made up by a chatbot. It runs in the browser without a language model, and the text is never sent anywhere.
 
 ```bash
 pip install -e ".[evals]"

@@ -7,7 +7,7 @@ import { check, checkText, findCitations, load, nameBefore, sameName } from "../
 const CASES = `1 5|1791-02-01||Alpha v. Beta
 5 137|1803-02-24|2L60|Marbury v. Madison
 163 537|1896-05-18|16S1138 41L256|Plessy v. Ferguson
-347 483|1954-05-17|74S686 98M873|Brown v. Board of Education
+347 483|1954-05-17|74S686 98L873|Brown v. Board of Education
 500 100|1991-03-04|111S2000|Gamma Co. v. Delta
 500 100|1991-03-04||United States v. Epsilon
 |2020-07-24|140S2603|Zeta v. Eta
@@ -22,18 +22,18 @@ const one = (text) => checkText(text, data)[0];
 test("an overruled decision is flagged with the decision that did it", () => {
   const x = one("Under Plessy v. Ferguson, 163 U.S. 537 (1896), this is allowed.");
   assert.equal(x.result.status, "overruled");
-  assert.equal(x.result.records[0].by_cite, "347 U.S. 483");
+  assert.equal(x.result.cases[0].records[0].by_cite, "347 U.S. 483");
   assert.equal(x.name, "Plessy v. Ferguson");
 });
 
 test("an overruled decision is flagged even if the case data lacks it", () => {
   const x = one("Theta v. Iota, 499 U.S. 7 (1990)");
-  assert.deepEqual([x.result.status, x.result.case.name, x.result.problems], ["overruled", "Theta v. Iota", []]);
+  assert.deepEqual([x.result.status, x.result.cases[0].name, x.result.problems], ["overruled", "Theta v. Iota", []]);
   assert.equal(one("Smith v. Jones, 499 U.S. 7 (1990)").result.status, "other name");
 });
 
 test("parallel citations are one entry", () => {
-  const found = checkText("Brown v. Board of Education, 347 U.S. 483, 495, 74 S. Ct. 686, 98 L. Ed. 2d 873 (1954).", data);
+  const found = checkText("Brown v. Board of Education, 347 U.S. 483, 495, 74 S. Ct. 686, 98 L. Ed. 873 (1954).", data);
   assert.equal(found.length, 1);
   assert.equal(found[0].cites.length, 3);
   assert.deepEqual([found[0].result.status, found[0].result.problems, found[0].year], ["found", [], 1954]);
@@ -50,20 +50,27 @@ test("the wrong name, the wrong year, and a parallel citation of another decisio
   assert.deepEqual(one("Brown v. Board of Education, 347 U.S. 483, 16 S. Ct. 1138 (1954)").result.problems, ["parallel"]);
 });
 
+test("the year is not taken from the next sentence", () => {
+  const years = (text) => checkText(text, data).map((x) => x.year);
+  assert.deepEqual(years("See 347 U.S. 483. Plessy v. Ferguson, 163 U.S. 537 (1896)."), [null, 1896]);
+  assert.deepEqual(years("See 347 U.S. 483. Congress (1964) acted."), [null]);
+  assert.deepEqual(years("347 U.S. 483, 495, n. 11 (1954); 163 U.S. 537 (CA2 1896)"), [1954, 1896]);
+});
+
 test("a page inside the decision that is named", () => {
   const x = one("Brown v. Board of Education, 347 U.S. 490 (1954)");
-  assert.deepEqual([x.result.status, x.result.case.us], ["inside", "347 U.S. 483"]);
+  assert.deepEqual([x.result.status, x.result.cases[0].us], ["inside", "347 U.S. 483"]);
 });
 
 test("two decisions on one page are told apart by name", () => {
-  assert.equal(one("United States v. Epsilon, 500 U.S. 100").result.case.name, "United States v. Epsilon");
-  assert.equal(one("Gamma Co. v. Delta, 500 U. S. 100").result.case.name, "Gamma Co. v. Delta");
+  assert.equal(one("United States v. Epsilon, 500 U.S. 100").result.cases[0].name, "United States v. Epsilon");
+  assert.equal(one("Gamma Co. v. Delta, 500 U. S. 100").result.cases[0].name, "Gamma Co. v. Delta");
 });
 
 test("without a name, a shared page points to the overruled decision", () => {
   const list = [{ ...OVERRULED[0], cite: "500 U.S. 100", name: "United States v. Epsilon" }];
   const [x] = checkText("See 500 U.S. 100.", load(CASES, "", list));
-  assert.deepEqual([x.result.status, x.result.case.name, x.result.problems], ["overruled", "United States v. Epsilon", ["shared"]]);
+  assert.deepEqual([x.result.status, x.result.cases[0].name, x.result.problems], ["overruled", "United States v. Epsilon", ["shared"]]);
   assert.equal(checkText("See Gamma Co. v. Delta, 500 U.S. 100.", load(CASES, "", list))[0].result.status, "found");
 });
 
@@ -80,7 +87,7 @@ test("orders, blank pages and volumes after the collection", () => {
 test("early reporters", () => {
   for (const text of ["Marbury v. Madison, 5 U.S. (1 Cranch) 137 (1803)", "Marbury v. Madison, 1 Cranch 137", "Marbury v. Madison, 1 Cranch 137, 2 L. Ed. 60 (1803)"]) {
     const found = checkText(text, data);
-    assert.deepEqual([found.length, found[0].result.status, found[0].result.case?.us], [1, "found", "5 U.S. 137"], text);
+    assert.deepEqual([found.length, found[0].result.status, found[0].result.cases[0]?.us], [1, "found", "5 U.S. 137"], text);
   }
 });
 
@@ -89,8 +96,33 @@ test("a short form belongs to the full citation before it", () => {
   assert.deepEqual(found.map((x) => [x.result.status, x.of]), [["overruled", undefined], ["short", 0], ["short", undefined]]);
 });
 
+test("a short form without a full citation still tells what became of the decision", () => {
+  const [x] = checkText("As Plessy says, 163 U.S. at 551, this is so.", data);
+  assert.deepEqual([x.result.status, x.of, x.result.cases[0].name, x.result.cases[0].records.length], ["short", undefined, "Plessy v. Ferguson", 1]);
+  assert.deepEqual(checkText("500 U.S., at 901, 74 S. Ct. at 690, 600 U.S. at 5", data).map((x) => x.result.cases), [[], [], []]);
+});
+
+test("a wrong page or name does not hide an overruling", () => {
+  const inside = one("Plessy v. Ferguson, 163 U.S. 551 (1896)").result;
+  assert.deepEqual([inside.status, inside.cases[0].records[0].year], ["inside", 1954]);
+  const other = one("Smith v. Jones, 163 U.S. 537 (1896)").result;
+  assert.deepEqual([other.status, other.cases[0].records[0].year], ["other name", 1954]);
+});
+
+test("a citation without a name says so", () => {
+  assert.deepEqual(one("See 347 U.S. 483.").result.problems, ["no name"]);
+  assert.deepEqual(one("See 163 U.S. 537.").result, { ...one("Plessy v. Ferguson, 163 U.S. 537").result, problems: ["no name"] });
+});
+
+test("other ways to write a citation", () => {
+  for (const text of ["347 US 483", "347 U. S. 483", "347 U.S. ____, 74 S Ct 686", "347 U.S. ––––, 74 S.Ct. 686", "347 U.S. ––––, ––––, 74 S. Ct. 686", "98 L Ed 873", "347\u00a0U.S.\n483"]) {
+    const found = checkText(`Brown v. Board of Education, ${text} (1954)`, data);
+    assert.deepEqual([found.length, found[0].result.status, found[0].result.problems], [1, "found", []], text);
+  }
+});
+
 test("things that are not citations of decisions", () => {
-  for (const text of ["42 U.S.C. § 1983", "42 U. S. C. 1983", "28 U.S. Code 1331", "410 F. Supp. 113", "He paid 5 U.S. dollars", "35 How many"]) {
+  for (const text of ["42 U.S.C. § 1983", "42 U. S. C. 1983", "28 U.S. Code 1331", "410 F. Supp. 113", "He paid 5 U.S. dollars", "42 USC 1983", "He paid 500 USD 20 times", "in 40 US states", "17 USPQ 5", "35 How many"]) {
     assert.equal(findCitations(text).length, 0, text);
   }
 });
@@ -104,6 +136,12 @@ test("names in front of a citation", () => {
     "Mr. Justice Black wrote this in ": "",
     "NLRB v. Jones & Laughlin Steel Corp., ": "NLRB v. Jones & Laughlin Steel Corp.",
     "It is settled. Fed- eral Election Comm'n v. Ted Cruz for Sen-\nate, ": "Federal Election Comm'n v. Ted Cruz for Senate",
+    "Miranda v. Arizona, 384 U.S. 436 (1966); Ex parte Nobody, ": "Ex parte Nobody",
+    "Brown v. Board was settled. In re Winship, ": "In re Winship",
+    "As a matter of law, ": "",
+    "Harlow v. Westbrook Servs. Corp., ": "Harlow v. Westbrook Servs. Corp.",
+    "Harlow Transp. Distrib. Co. v. Dep't of Envtl. Prot., ": "Harlow Transp. Distrib. Co. v. Dep't of Envtl. Prot.",
+    "Smith v. Jones was decided. Brown, ": "",
     "In Chicago, B. & Q. R. Co. v. Chicago, ": "Chicago, B. & Q. R. Co. v. Chicago",
   };
   for (const [text, name] of Object.entries(cases)) assert.equal(nameBefore(text, text.length), name);
@@ -118,6 +156,10 @@ test("names are compared party by party", () => {
     ["Smith v. Board of Education", "Brown v. Board of Education", "one"],
     ["Smith v. Jones", "Brown v. Board of Education", "none"],
     ["Chafn v. Chafn", "Chafin v. Chafin", "both"],
+    ["M'Culloch v. Maryland", "McCulloch v. State of Maryland", "both"],
+    ["Chevron v. NRDC", "Chevron U.S.A. Inc. v. Natural Resources Defense Council, Inc.", "both"],
+    ["Smith v. Alpha Servs. Corp.", "Smith v. Alpha Services Corporation", "both"],
+    ["Smith v. Envtl. Prods. Co.", "Smith v. Environmental Products Co.", "both"],
     ["In re Winship", "In Re WINSHIP", "both"],
   ];
   for (const [a, b, how] of cases) assert.equal(sameName(a, b), how, `${a} / ${b}`);

@@ -5,13 +5,33 @@
 const REPORTERS = { dall: 0, cranch: 4, wheat: 13, pet: 25, how: 41, black: 65, wall: 67 };
 const LENGTHS = { dall: 4, cranch: 9, wheat: 12, pet: 16, how: 24, black: 2, wall: 23 };
 
-const REPORTER = String.raw`(?<us>U\.\s?S\.)|(?<sct>S\.\s?Ct\.)|(?<led>L\.\s?Ed\.(?<second>\s?2d)?)` +
+// Some people and databases leave out the full stops: "163 US 537".
+const REPORTER = String.raw`(?<us>U\.?\s?S\.?)|(?<sct>S\.?\s?Ct\.?)|(?<led>L\.?\s?Ed\.?(?<second>\s?2d)?)` +
   String.raw`|(?<early>Dall|Cranch|Wheat|Pet|How|Black|Wall)\b\.?`;
 const CITE = new RegExp(
   String.raw`(?<![\w.§$-])(?<volume>\d{1,3})\s+(?:${REPORTER})\s*(?:\(\d+\s+[A-Z][a-z]+\.?\)\s*)?` +
-  String.raw`(?:(?<short>,?\s*at\s+)|,?\s*(?<blank>_{2,}|-{3,}|—+)|)(?<page>\d{1,4})?(?![\d]|\s*U\.\s?S\.)`,
+  String.raw`(?:(?<short>,?\s*at\s+)|,?\s*(?<blank>_{2,}|-{3,}|[–—]{2,}|—)|)(?<page>\d{1,4})?(?![\d]|\s*U\.\s?S\.)`,
   "g",
 );
+
+// How law reviews and courts shorten words (Bluebook, table T6), where the short form is not simply
+// the start of the word. Short forms of names of states are here only to know their full stop.
+const SHORT = {
+  assn: "association", assocs: "associates", bhd: "brotherhood", bldg: "building", broad: "broadcasting", cmty: "community",
+  cnty: "county", commn: "commission", commr: "commissioner", comm: "committee", contl: "continental", dept: "department",
+  enters: "enterprises", engg: "engineering", envtl: "environmental", exch: "exchange", fedn: "federation", fedl: "federal",
+  govt: "government", grp: "group", hosp: "hospital", intl: "international", invs: "investors", mfg: "manufacturing", mfr: "manufacturer",
+  mfrs: "manufacturers", mgmt: "management", mkt: "market", mktg: "marketing", natl: "national", pship: "partnership", prods: "products",
+  props: "properties", publg: "publishing", regl: "regional", rels: "relations", ry: "railway", savs: "savings", schs: "schools",
+  servs: "services", socy: "society", sys: "systems", tpk: "turnpike", trs: "trustees", twp: "township", bd: "board", co: "company",
+};
+const SHORTENED = new Set([...Object.keys(SHORT), ...("acad accts adver agric appar assoc atl balt cath chem chems condo cong conserv " +
+  "consol constr coop corp corps corr def dev dist distrib dists div econ educ elec equip exec fed fin found gen guar hous " +
+  "imp imps indem indus info ins inst insts lab labs legis liab litig loc mach med merch metro mfrs mort mortg mun mut org orgs " +
+  "pac pers pharm phila pres prob proc prof prot rec refin rehab rest ret sav sch sci sec solic sols subcomm sur tech tel telecomm " +
+  "temp transp treas unif univ util utils vill wholes " +
+  "ala ariz ark calif cal colo conn del fla ill ind kan mass mich minn miss mont neb nev okla ore penn penna tenn tex wash wis wyo")
+  .split(" ")]);
 
 const COMMON = new Set(
   ("the of and v vs in re ex parte rel et al inc co corp ltd llc united states state states city county " +
@@ -20,9 +40,8 @@ const COMMON = new Set(
     "railway ry insurance ins").split(" "),
 );
 
-export const LAST_VOLUME = 591; // the last volume that the collection covers
+const LAST_VOLUME = 591; // the last volume that the collection covers
 const LAST_ORDERS = 572; // the last volume whose orders we know. Later ones start on page 801 or 901.
-export const CUTOFF = "July 2020";
 
 /** The three data files, ready for lookups. */
 export function load(casesText, ordersText, overruled) {
@@ -87,7 +106,7 @@ export function findCitations(text) {
     const before = found.at(-1);
     const gap = before ? text.slice(before.end, start) : "";
     const cite = { volume, kind, page: g.page ? Number(g.page) : null, short: Boolean(g.short) };
-    const joined = before && !cite.short && !before.cites[0].short && /^[\s,\d–-]*(?:n\.\s*\d+)?[\s,]*$/.test(gap) &&
+    const joined = before && !cite.short && !before.cites[0].short && /^[\s,\d_–—-]*(?:n\.\s*\d+)?[\s,]*$/.test(gap) &&
       gap.includes(",") && !before.cites.some((x) => x.kind === kind);
     if (joined) {
       before.cites.push(cite);
@@ -99,8 +118,10 @@ export function findCitations(text) {
     if (before && start < before.end) continue;
     found.push({ start, end, text: m[0], cites: [cite], name: cite.short ? "" : nameBefore(text, start) });
   }
-  for (const x of found) {
-    const year = text.slice(x.end, x.end + 60).match(/^[^();]{0,40}\((?:[^()]{0,20}\s)?(1[789]\d\d|20\d\d)\)/);
+  for (const [n, x] of found.entries()) {
+    // The year in brackets, but not that of the next sentence or the next citation.
+    const after = text.slice(x.end, Math.min(x.end + 60, found[n + 1]?.start ?? text.length)).split(/\.\s+(?=[A-Z])/)[0];
+    const year = after.match(/^[^();]{0,40}\((?:[^()]{0,20}\s)?(1[789]\d\d|20\d\d)\)/);
     x.year = year ? Number(year[1]) : null;
   }
   return found;
@@ -113,7 +134,11 @@ const LEADING = new Set(
     "although because if both unlike like overruling overruled citing quoting following applying at justice " +
     "id ibid supra").split(" "),
 );
-const ABBREVIATION = /^(?:[A-Z][\w'’&-]{0,5}\.|(?:[A-Z]\.)+|Transp\.|Constr\.|Pharm\.)$/;
+const ABBREVIATION = /^(?:[A-Z][\w'’&-]{0,5}\.|(?:[A-Z]\.)+)$/;
+const isShort = (word) => ABBREVIATION.test(word) || SHORTENED.has(word.toLowerCase().replace(/[^a-z]/g, ""));
+/** Whether a text that should be part of a name holds something else, such as the end of a sentence. */
+const endsInside = (text) => /[;:“”"?]|\d{2,}\s+(?:U\.|S\.|L\.)/.test(text) ||
+  [...text.matchAll(/([A-Za-z'’]*[a-z)]{4,}\.)\s+[A-Z]/g)].some((m) => !SHORTENED.has(m[1].toLowerCase().replace(/[^a-z]/g, "")));
 const SENTENCE_END = /^(?:Court|Act|State|States|Clause|Rule|Case|Id|Ibid|See)\.$/;
 
 /** The words of a party, read backwards from the end of a list. */
@@ -122,7 +147,7 @@ function partyBefore(words) {
   while (first > 0 && words.length - first < 14) {
     const word = words[first - 1];
     if (/[;:”"!?]$/.test(word) || SENTENCE_END.test(word)) break;
-    if (word.endsWith(".") && first < words.length && !ABBREVIATION.test(word) && !SMALL.has(word)) break;
+    if (word.endsWith(".") && first < words.length && !isShort(word) && !SMALL.has(word)) break;
     if (!/^[(“"]?[A-Z0-9]/.test(word) && !SMALL.has(word.replace(/,$/, ""))) break;
     first--;
     if (/^[(“"]/.test(word)) break;
@@ -136,26 +161,28 @@ function partyBefore(words) {
 export function nameBefore(text, start) {
   const before = text.slice(Math.max(0, start - 260), start).replace(/([a-z])-\s+(?=[a-z])/g, "$1")
     .replace(/\s+/g, " ").trim().replace(/,$/, "");
+  const matter = before.match(/^(?:.*[^\w])?((?:In re|Ex parte|Matter of) [A-Z][^;:“”"()]{0,60})$/i)?.[1];
+  if (matter && /^[IEM]/.test(matter) && !/\sv\.?\s/.test(matter) && !endsInside(matter)) return matter;
   const versus = [...before.matchAll(/\sv(?:s)?\.?\s/g)].at(-1);
   if (versus) {
     const right = before.slice(versus.index + versus[0].length).trim();
-    const ends = /[;:“”"?]|\d{2,}\s+(?:U\.|S\.|L\.)|[a-z)]{4,}\.\s+[A-Z]/.exec(right);
     const left = partyBefore(before.slice(0, versus.index).split(" "));
-    if (left.length && /^[A-Z0-9]/.test(right) && right.length < 130 && !ends) {
+    if (left.length && /^[A-Z0-9]/.test(right) && right.length < 130 && !endsInside(right)) {
       return `${left.join(" ").replace(/^[(“"]|,$/g, "")} v. ${right}`;
     }
-    return "";
   }
-  return before.match(/\b((?:In re|Ex parte|Matter of) [A-Z][^;:“”"()]{0,60})$/)?.[1] ?? "";
+  return "";
 }
 
 const COMBINING = /[\u0300-\u036f]/g;
 // Some PDFs lose letters that are printed as one: "Chafn" is Chafin.
 const wordsOf = (name) => new Set(
-  name.replace(/\bU\.\s?S\.?(?=\s|$)/g, "United States").toLowerCase().normalize("NFD").replace(COMBINING, "")
-    .replace(/['’.]/g, "").replace(/f(?:f?[il]|f)/g, "f").split(/[^a-z0-9]+/).filter((x) => x.length > 1),
+  name.replace(/\bU\.\s?S\.?(?=\s|$)/g, "United States").replace(/\bM['’](?=[A-Z])/g, "Mc").toLowerCase().normalize("NFD").replace(COMBINING, "")
+    .replace(/['’.]/g, "").replace(/f(?:f?[il]|f)/g, "f").split(/[^a-z0-9]+/).filter((x) => x.length > 1)
+    .map((x) => SHORT[x] ?? x),
 );
 
+const NOT_AN_INITIAL = new Set("of the and for inc co company corp llc ltd".split(" "));
 const alike = (x, y) => x === y || (x.length > 2 && y.startsWith(x)) || (y.length > 2 && x.startsWith(y));
 
 function sameParty(a, b) {
@@ -163,7 +190,7 @@ function sameParty(a, b) {
   const shared = [...left].filter((x) => [...right].some((y) => alike(x, y)));
   if (shared.some((x) => !COMMON.has(x))) return "yes";
   // "NLRB" and "National Labor Relations Board"
-  const initials = (words) => [...words].filter((x) => !["of", "the", "and", "for"].includes(x)).map((x) => x[0]).join("");
+  const initials = (words) => [...words].filter((x) => !NOT_AN_INITIAL.has(x)).map((x) => x[0]).join("");
   if ([[left, right], [right, left]].some(([x, y]) => x.size && y.size > 1 && [...x].some((w) => w.length > 2 && w === initials(y)))) return "yes";
   const telling = (words) => [...words].some((x) => !COMMON.has(x));
   if (telling(left) && telling(right)) return "no";
@@ -180,29 +207,40 @@ export function sameName(a, b) {
   return told.some((x) => x.includes("yes")) ? "one" : "none";
 }
 
-/** What is known about one citation. The answer never says that a decision is still good law. */
+/** The overrulings known for one decision. */
+function recordsOf(x, data) {
+  const records = (x.us && data.records.get(x.us.replace(" U.S. ", " U "))) || [];
+  return records.filter((r) => sameName(r.name, x.name) !== "none");
+}
+
+/** What is known about one citation. The answer never says that a decision is still good law.
+ * `cases` are the decisions it could mean, each with its overrulings. */
 export function check(found, data) {
+  const answer = (status, cases = [], problems = []) =>
+    ({ status, cases: cases.map((x) => ({ ...x, records: recordsOf(x, data) })), problems });
   const full = found.cites.filter((x) => x.page !== null);
-  if (!full.length) return { status: "no page" };
-  if (found.cites[0].short) return { status: "short" };
+  if (!full.length) return answer("no page");
+  const us = full.find((x) => x.kind === "U");
+  if (found.cites[0].short) return answer("short", us && !order(us, data) ? around(us, data) : []);
   const matches = full.map((x) => data.byCite.get(`${x.volume} ${x.kind} ${x.page}`) ?? []);
   const all = [...new Set(matches.flat())];
+  if (!all.length) return answer(...notFound(found, us, data));
   const named = found.name ? bestNamed(found.name, all) : all;
-  const us = full.find((x) => x.kind === "U");
-  if (!all.length) return notFound(found, us, data);
-  if (!named.length) return { status: "other name", cases: all };
-  const recordsOf = (x) => (x.us && data.records.get(x.us.replace(" U.S. ", " U "))) || [];
-  const isOverruled = (x) => recordsOf(x).some((r) => sameName(r.name, x.name) !== "none");
+  if (!named.length) return answer("other name", all);
   // Without a name, a page with several decisions could mean the overruled one.
-  const one = (!found.name && named.length > 1 && named.find(isOverruled)) || closest(named, found.year);
-  const year = Number(one.decided.slice(0, 4));
+  const one = (!found.name && named.find((x) => recordsOf(x, data).length)) || closest(named, found.year);
   const problems = [];
-  if (!found.name && new Set(named.map((x) => x.name)).size > 1) problems.push("shared");
-  if (found.year && Math.abs(found.year - year) > 1) problems.push("year");
+  if (!found.name) problems.push(new Set(named.map((x) => x.name)).size > 1 ? "shared" : "no name");
+  if (found.year && Math.abs(found.year - Number(one.decided.slice(0, 4))) > 1) problems.push("year");
   if (matches.some((x) => !x.includes(one))) problems.push("parallel");
-  const records = recordsOf(one).filter((x) => sameName(x.name, one.name) !== "none");
   if (found.name && sameName(found.name, one.name) === "one") problems.push("name");
-  return { status: records.length ? "overruled" : "found", case: one, cases: named, records, problems };
+  return answer(recordsOf(one, data).length ? "overruled" : "found", [one], problems);
+}
+
+/** The decisions that start last before a page, so that the page is probably in one of them. */
+function around(us, data) {
+  const starts = (data.starts.get(us.volume) ?? []).filter((x) => x <= us.page);
+  return starts.length ? data.byCite.get(`${us.volume} U ${starts.at(-1)}`) : [];
 }
 
 function bestNamed(name, cases) {
@@ -217,23 +255,25 @@ function closest(cases, year) {
   return cases.reduce((best, x) => (far(x) < far(best) ? x : best));
 }
 
+function order(us, data) {
+  if (data.orders.get(us.volume)?.has(us.page)) return "order";
+  return us.volume > LAST_ORDERS && us.page > 800 ? "maybe order" : "";
+}
+
 function notFound(found, us, data) {
-  if (!us) return { status: "unknown reporter page" };
-  if (us.volume > LAST_VOLUME) return { status: "after the end" };
-  if (us.volume < 1) return { status: "not found" };
-  if (data.orders.get(us.volume)?.has(us.page)) return { status: "order" };
-  if (us.volume > LAST_ORDERS && us.page > 800) return { status: "maybe order" };
-  const starts = (data.starts.get(us.volume) ?? []).filter((x) => x < us.page);
-  const around = starts.length ? data.byCite.get(`${us.volume} U ${starts.at(-1)}`) : [];
-  const same = around.filter((x) => found.name && sameName(found.name, x.name) !== "none");
-  if (same.length) return { status: "inside", case: closest(same, found.year) };
-  return { status: "not found" };
+  if (!us) return ["unknown reporter page"];
+  if (us.volume > LAST_VOLUME) return ["after the end"];
+  if (us.volume < 1) return ["not found"];
+  const kind = order(us, data);
+  if (kind) return [kind];
+  const same = around(us, data).filter((x) => found.name && sameName(found.name, x.name) !== "none");
+  return same.length ? ["inside", [closest(same, found.year)]] : ["not found"];
 }
 
 /** Everything the page shows: one entry for each decision, in the order of the text. */
 export function checkText(text, data) {
   const results = findCitations(text).map((x) => ({ ...x, result: check(x, data) }));
-  // "347 U.S., at 490" belongs to the last full citation of the same volume.
+  // "347 U.S., at 490" belongs to the last full citation of the same volume, if there is one.
   results.forEach((x, i) => {
     if (x.result.status !== "short") return;
     const { volume, kind } = x.cites[0];

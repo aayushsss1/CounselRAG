@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from counselrag.demo.build import case_lines, order_lines, overruled_list, split
+from counselrag.demo.build import case_lines, moved, order_lines, overruled_list, split
 from counselrag.demo.volumes import courtlistener, decisions_in, merge, table_of_cases
 from counselrag.ingest.official_table import Listed, Row
 
@@ -17,8 +17,11 @@ WEB = Path(__file__).parents[1] / "web"
 def test_a_decision_is_one_line_for_each_page():
     cites = ["74 S. Ct. 686", "98 L. Ed. 2d 873", "347 U.S. 483", "1954 U.S. LEXIS 2094"]
     assert case_lines([("Brown  v. Board | Co.", DAY, cites)]) == [
-        "347 483|1954-05-17|74S686 98M873|Brown v. Board Co."
+        "347 483|1954-05-17|74S686 98L873|Brown v. Board Co."
     ]
+    # The second series of the Lawyers' Edition began in October 1956.
+    later = case_lines([("A v. B", date(1956, 10, 15), ["1 L. Ed. 2d 1"])])
+    assert later == ["|1956-10-15|1M1|A v. B"]
     assert case_lines([("A v. B", 2014, ["574 U.S. 9"])]) == ["574 9|2014||A v. B"]
     assert case_lines([("A v. B", DAY, ["5 L. Ed. 7"])]) == ["|1954-05-17|5L7|A v. B"]
     # Volume 740 of the U.S. Reports does not exist, and neither citation here is of a decision.
@@ -54,6 +57,21 @@ def test_a_notice_replaces_the_table_only_where_it_says_so():
     assert found[0]["by_cite"] == "No. 19-1" and "replaces" not in found[1]
 
 
+def test_a_misprinted_page_is_listed_again_with_the_right_one():
+    decisions = [
+        ("Old Co. v. Baker", date(1896, 5, 18), ["163 U.S. 50"]),
+        ("Carter v. Dunn", date(1896, 5, 18), ["163 U.S. 5"]),
+        ("Same v. Same", date(1897, 1, 4), ["164 U.S. 1"]),
+        ("Same v. Same", date(1897, 1, 4), ["164 U.S. 9"]),
+    ]
+    old = {"cite": "163 U.S. 5", "name": "Old Company v. Baker", "decided": 1896}
+    right = {"cite": "163 U.S. 5", "name": "Carter v. Dunn", "decided": 1896}
+    unclear = {"cite": "164 U.S. 5", "name": "Same v. Same", "decided": 1897}
+    nowhere = {"cite": "163 U.S. 5", "name": "Old Company v. Baker", "decided": 1890}
+    found = moved([old, right, unclear, nowhere], decisions)
+    assert found == [{**old, "cite": "163 U.S. 50", "printed": "163 U.S. 5"}]
+
+
 def test_the_table_of_cases_in_a_volume():
     pages = [
         "Title",
@@ -78,15 +96,19 @@ def test_recent_decisions_get_all_their_citations_and_appear_once():
         ("Carroll v. Carman", date(2014, 11, 10), ["135 S. Ct. 348"]),
         ("Riley v. Cal. United States", date(2014, 6, 25), ["134 S. Ct. 2473"]),
         ("Horne v. Department of Agriculture", date(2015, 6, 22), ["576 U.S. 351"]),
+        ("Abramski v. United States", date(2014, 6, 16), ["134 S. Ct. 2259", "2014 U.S. LEXIS 1"]),
         ("Horne v. Dept. of Agriculture", date(2015, 6, 22), ["135 S. Ct. 2419"]),
     ]
     more = [
         ("Carroll v. Carman", date(2014, 10, 1), "574 U.S. 13"),
         ("Riley v. California", date(2014, 6, 1), "573 U.S. 373"),
         ("Unknown v. Case", date(2014, 10, 1), "574 U.S. 99"),
+        ("Abramski v. United States", date(2014, 6, 1), "573 U.S. 169"),
+        ("Horne v. USDA", date(2015, 6, 22), "576 U.S. 351"),  # known already
     ]
     found = {name: (day, cites) for name, day, cites in merge(decisions, more)}
-    assert len(found) == 5
+    assert len(found) == 6
+    assert "573 U.S. 169" in found["Abramski v. United States"][1]
     assert found["Carroll v. Carman"][1] == ["135 S. Ct. 348", "574 U.S. 13"]
     assert found["Riley v. California"] == (date(2014, 6, 25), ["134 S. Ct. 2473", "573 U.S. 373"])
     assert found["Unknown v. Case"] == (2014, ["574 U.S. 99"])
