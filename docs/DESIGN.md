@@ -199,7 +199,7 @@ Every link stores how it was made, so that weaker kinds can be left out later. T
 | before 1880 | 67 of 75 |
 | 1880 to 2020 | 125 of 125 |
 
-Both readers named the same nine mistakes. One was not a mistake: a later editor had added a note about an 1870 case to an 1819 opinion. One reader was unsure of one further citation, which counts as right here. We then fixed the causes that came up more than once, which corrected five of the eight. The table shows the result before those fixes, because a sample that shaped the rules can no longer test them.
+Both readers named the same nine mistakes. We count one of them as right: a later editor had added a note about an 1870 case to an 1819 opinion, and the program left it out. The readers differed on three more, which also count as right here. Two were page headers in which a decision names itself, and one was a citation that may be to a state court. We then fixed the causes that came up more than once, which corrected five of the eight. The table shows the result before those fixes, because a sample that shaped the rules can no longer test them.
 
 The sample cannot show what the program never found, so we also compare with CourtListener's own citation map (`python -m counselrag.graph.check_links`). It uses the same library, so a form that both miss stays hidden.
 
