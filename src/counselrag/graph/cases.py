@@ -17,6 +17,8 @@ from .citations import Mention
 
 _PER_PAGE = 1500  # characters on a printed page, on the low side, to see how far a text reaches
 _FRONT = 4  # pages of summary and arguments before the opinions
+# Early reporters printed the lawyers' arguments at length, and our texts leave them out.
+_PER_PAGE_EARLY, _LAST_EARLY = 350, 107
 _AGENCIES = {
     "NLRB": "National Labor Relations Board", "EPA": "Environmental Protection Agency",
     "FCC": "Federal Communications Commission", "FTC": "Federal Trade Commission",
@@ -94,7 +96,8 @@ class Cases:
             return listed[0].case_id, "page, other name"
         last = [node for node in last if node.listed]
         if len(last) == 1 and not name and not here and not mention.order:
-            if page - starts[n - 1] <= _FRONT + last[0].size / _PER_PAGE:
+            per_page = _PER_PAGE_EARLY if mention.volume <= _LAST_EARLY else _PER_PAGE
+            if page - starts[n - 1] <= _FRONT + last[0].size / per_page:
                 return last[0].case_id, "inside"
         return None, "an order" if mention.order or (here and not name) else "not found"
 

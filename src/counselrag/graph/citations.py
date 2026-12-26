@@ -186,14 +186,15 @@ def _last_cited(before: list[Mention]) -> Mention | None:
 
 def _name(cite, gap: str) -> str:
     """The parties, if they stand between this citation and the last one."""
-    if found := _VERSUS.search(gap[-260:]):
+    found = _VERSUS.search(gap[-260:])
+    # In "Alpha v. Beta, 8 Ohio, 524. Passenger Cases, 7 Howard, 447" the name is not for Howard.
+    if found and not _UNKNOWN_BOOK.search(found[2]):
         first = re.sub(rf"^(?:(?:{_SMALL})\s+)+", "", found[1]).strip()
         return f"{first} v. {_AFTER_NAME.sub('', found[2])}"
-    if isinstance(cite, re.Match):
-        return ""
-    sides = [s for s in (cite.metadata.plaintiff, cite.metadata.defendant) if s and s[:12] in gap]
-    if len(sides) == 2:
-        return " v. ".join(sides)
+    if not found and not isinstance(cite, re.Match):
+        sides = [cite.metadata.plaintiff, cite.metadata.defendant]
+        if all(s and s[:12] in gap for s in sides):
+            return " v. ".join(sides)
     one = re.search(r"\b((?:In re|Ex parte|Matter of|The) [A-Z][\w.'’\- ]{2,60}),?\s*\(?$", gap)
     return one[1] if one else ""
 

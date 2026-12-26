@@ -56,6 +56,22 @@ def test_a_page_may_end_inside_a_citation():
     assert text[found[0].start :].startswith("505 U. S.\n\n144")
 
 
+def test_a_name_belongs_to_the_citation_right_after_it():
+    text = (
+        "Perry v. Torrence, 8 Ohio, 524. Passenger Cases, 7 Howard, 447; The Venice, 2 Wallace, 276"
+    )
+    assert [(m.page, m.name) for m in find(text)] == [(447, ""), (276, "The Venice")]
+
+
+def test_early_decisions_are_longer_in_print_than_in_our_texts():
+    old = CaseNode("old", "ALPHA v. BETA", date(1840, 1, 1), (("US", 39, 100),), size=7000)
+    new = CaseNode("new", "GAMMA v. DELTA", date(1940, 1, 1), (("US", 310, 100),), size=7000)
+    cases = Cases([old, new])
+    for text, found in (("14 Pet. 120", "old"), ("14 Pet. 130", None), ("310 U. S. 120", None)):
+        (mention,) = find(text)
+        assert cases.find(mention, date(1950, 1, 1))[0] == found
+
+
 def test_footnote_numbers_are_not_an_old_style_citation():
     old, new = "Alpha v. Beta, 163 U. S. 537. ", "Alpha v. Beta, 563 U. S. 537. "
     assert [m.form for m in find(old + "71 Ibid. 72 Post, at 12.")] == ["full", "full"]
