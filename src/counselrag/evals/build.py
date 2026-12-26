@@ -446,7 +446,10 @@ def check_balance(data: Path, folder: Path) -> dict:
     names = dict(duckdb.sql(f"select scdb_id, name from '{clean}/cases.parquet'").fetchall())
     corrections = _records(folder / "corrections.jsonl")
     entries = {e.case_id: e for e in overrulers.add(_entries(folder), corrections)}
-    earlier = {c["case_id"]: features[c["by"]].decided for c in corrections}
+    earlier = {}
+    for c in corrections:
+        when = features[c["by"]].decided
+        earlier[c["case_id"]] = min(when, earlier.get(c["case_id"], when))
     end, rows, parts = date.fromisoformat(CUTOFF), [], []
     dropped = {r["case_id"] for r in _records(folder / EXCLUDED)}
     for pair in _records(folder / "controls.jsonl"):
