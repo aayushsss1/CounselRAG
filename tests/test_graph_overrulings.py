@@ -240,6 +240,10 @@ def test_a_cut_off_answer_is_asked_again(tmp_path):
          "Unlike §0§, it stands."),
         ("Beta v. Baker (9 Wall. 353) is overruled.", "9 Wall. 353", "Beta v. Baker",
          "§0§ is overruled."),
+        ("It sued the Government. See Beta Co. v. Baker, 702 U. S. 2.", "702 U. S. 2",
+         "Co. v. Baker", "It sued the Government. See §0§."),
+        ("So said the Court. Beta Co. v. Baker, 702 U. S. 2.", "702 U. S. 2", "Co. v. Baker",
+         "So said the Court. §0§."),
     ],
 )  # fmt: skip
 def test_the_whole_name_goes_into_the_token(text, cite, name, tokens):
@@ -252,3 +256,12 @@ def test_citations_in_a_row_stay_apart():
     text = "We overrule 701 U. S. 1, 702 U. S. 2, and 703 U. S. 3."
     x = opinion(text, "late", alpha="701 U. S. 1", beta="702 U. S. 2", gamma="703 U. S. 3")
     assert [y.overruled for y in read(x, CASES)[0]] == ["alpha", "beta", "gamma"]
+
+
+def test_a_short_name_inside_a_longer_one_is_another_case():
+    text = "Beta v. Baker, 702 U. S. 2, was plain. " + "It was long ago. " * 20
+    text += "Beta & Western Ry. Co. v. Bolle is new. Beta is old."
+    found = mentions(text, [Cited(15, 26, "beta", "Beta v. Baker")], {"beta": "BETA v. BAKER"})
+    assert with_tokens(text, found).text.endswith(
+        "Beta & Western Ry. Co. v. Bolle is new. §1§ is old."
+    )

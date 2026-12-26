@@ -265,7 +265,7 @@ def _noun(sentence: str, court: bool) -> list[tuple[int, int | None, bool]]:
             continue
         named = _BY.match(sentence, m.end())
         by = _number(named[1]) if named else UNNAMED
-        out += [(n, by, False) for n in _numbers(m["whom"]) if n != by]
+        out += [(n, by, False) for n in _listed(m["whom"]) if n != by]
     return out
 
 
@@ -343,12 +343,25 @@ def _active(sentence: str, court: bool) -> list[tuple[int, int | None, bool]]:
             by = HERE
         else:
             by = UNNAMED
-        part = bool(_PART.search(m[0] + sentence[m.end() : m.end() + 90]))
-        whom = _numbers(m["whom"])
+        around = sentence[max(0, m.start() - 20) : m.end() + 90]  # "to that extent overruled §1§"
+        part = bool(_PART.search(around))
+        whom = _listed(m["whom"])
         if len(whom) > 1 and _NEW_CLAUSE.match(sentence, m.end()):
             whom.pop()  # "We overrule §1§, and §2§ is reaffirmed"
         out += [(n, by, part) for n in whom if n != by]
     return out
+
+
+def _listed(tokens: str) -> list[int]:
+    """ "§1§; §2§; and §3§" is one list. In "overruling §1§ and §2§; §3§; §4§" new citations follow
+    after the semicolon."""
+    parts = tokens.split(";")
+    one_list = re.search(r"\b(?:and|or|nor|as well as)\b|&", parts[-1])
+    return _numbers(tokens if one_list else parts[0])
+
+
+def _last(pattern: re.Pattern, text: str) -> int:
+    return max((m.end() for m in pattern.finditer(text)), default=-1)
 
 
 def _number(token: str) -> int:
@@ -376,7 +389,7 @@ def open_questions(text: str, court: bool) -> list[Question]:
     """ "They are now overruled": the grammar says by whom. Who "they" are is for a model.
 
     Sentences that do not say by whom ("it was later overruled") are left out. They were two thirds
-    of all questions, a small model said yes to most of them, and they could reach at most 5 more of
+    of all questions, a small model said yes to most of them, and they could reach at most 7 more of
     the 88 development cases.
     """
     out, sentence = [], ""
@@ -456,11 +469,10 @@ def _who(sentence: str, court: bool, before: str) -> int | None:
         if about and _PRONOUN.search(about[0]):
             # "It" may be an objection. The nearest noun decides: a motion, or a decision.
             here_before = sentence[: cue.start()]
-            if _ABOUT_MOTION.search(here_before) and not _DECISIONS.search(here_before):
+            if _last(_ABOUT_MOTION, here_before) > _last(_DECISIONS, here_before):
                 continue
             words = f"{before} {here_before}"
-            motion = max((m.end() for m in _ABOUT_MOTION.finditer(words)), default=-1)
-            if motion > max((m.end() for m in _PRECEDENT.finditer(words)), default=-1):
+            if _last(_ABOUT_MOTION, words) > _last(_PRECEDENT, words):
                 continue
         here = court and bool(_HERE.search(clause))
         if named:

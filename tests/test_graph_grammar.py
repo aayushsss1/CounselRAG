@@ -20,6 +20,10 @@ from counselrag.graph.mentions import Cited, mentions, with_tokens
         ("See §1§; §2§, overruled in part by §3§.", [(2, 3)]),
         ("§1§ is hereby overruled, and the judgment in §2§ is affirmed.", [(1, HERE)]),
         ("§1§ is overruled; §2§ is reaffirmed.", [(1, HERE)]),
+        ("See §3§, overruling in part §1§; §2§.", [(1, 3)]),
+        ("See §3§, overruling §1§; §2§; §4§, and so on.", [(1, 3)]),
+        ("§3§, overruling §1§, and §2§; §4§; §5§.", [(1, 3), (2, 3)]),
+        ("We overrule §1§; §2§; and §3§.", [(1, HERE), (2, HERE), (3, HERE)]),
         ("We overrule §1§, and §2§ is reaffirmed.", [(1, HERE)]),
         ("Unlike §1§, §2§ was overruled by §3§.", [(2, 3)]),
         ("§1§, which overruled §2§, was itself overruled by §3§.", [(2, 1), (1, 3)]),
@@ -169,6 +173,7 @@ def test_who_did_it_when_the_sentence_only_points_back(sentence, by):
         # not about a precedent
         "The trial court overruled his challenge to the jury.",
         "The demurrer was overruled.",
+        "He objected to the ruling, but the objections are those of §9§, and they are overruled.",
         "They were thought to be marked for the list of overruled cases.",
         "The lower court held that it was no longer good law.",
         "It will be overruled one day.",
@@ -271,3 +276,8 @@ def test_odd_text_is_not_slow(text):
     claims(text, court=True)
     open_questions(text, court=True)
     assert time.perf_counter() - start < 1
+
+
+def test_to_that_extent_is_in_part():
+    (claim,) = claims("The Court holds that §2§ to that extent overruled §1§.", court=True)
+    assert (claim.overruled, claim.by, claim.part) == (1, 2, True)

@@ -18,15 +18,26 @@ _NOT_A_NAME = frozenset(
     " NORTHERN EASTERN WESTERN PACIFIC ATLANTIC NATIONAL LABOR TRADE STATES CITIES GOVERNMENT"
     " GENERAL BASIC PEOPLE PUBLIC SOCIAL SECURITY EDUCATION FREEDOM PRESIDENT".split()
 )
+# Words that start a sentence or a clause, and are not the start of a name.
+_NOT_IN_A_NAME = "|".join(
+    (
+        "In See The But And Cf Both Under Since Overruling Overruled As To If When Although "
+        "Unless Until That While Before After Thus Nor Not No For We Our Because With "
+        "Without Where Whether Of On At By From Neither Only However Moreover Indeed Even "
+        "Once Here Today Also Then There Yet So Or Compare Accord Following Overrule Should "
+        "Would Must Did Does Is Was Were Are Has Have Had Unlike Like Despite Between Among "
+        "Through During Contrary Again Later Now Nothing Insofar Therefore Nevertheless "
+        "Nonetheless Subsequently Recently Citing Quoting Applying Distinguishing "
+        "Reaffirming Rejecting Relying Reconsidering What Who Why How"
+    ).split()
+)
+# "Ry." and "Assn." belong to a name. "Government." and "Court." end the sentence before it.
+_WORD = (
+    rf"(?!(?:{_NOT_IN_A_NAME})\b)(?!(?:Court|Act|State|States|Clause|Rule|Case)\.)"
+    r"(?:[A-Z][\w.'’&-]{0,5}\.|[A-Z](?:[\w.'’&-]*[\w'’&-])?)(?![\w.'’&-])"
+)
 _PARTY = re.compile(
-    r"\b(?!(?:In|See|The|But|And|Cf|Both|Under|Since|Overruling|Overruled|As|To|If|When|Although"
-    r"|Unless|Until|That|While|Before|After|Thus|Nor|Not|No|For|We|Our|Because|With|Without|Where"
-    r"|Whether|Of|On|At|By|From|Neither|Only|However|Moreover|Indeed|Even|Once|Here|Today|Also|Then"
-    r"|There|Yet|So|Or|Compare|Accord|Following|Overrule|Should|Would|Must|Did|Does|Is|Was|Were|Are"
-    r"|Has|Have|Had|Unlike|Like|Despite|Between|Among|Through|During|Contrary|Again|Later|Now|Nothing"
-    r"|Insofar|Therefore|Nevertheless|Nonetheless|Subsequently|Recently|Citing|Quoting|Applying"
-    r"|Distinguishing|Reaffirming|Rejecting|Relying|Reconsidering|What|Who|Why|How)\b)"
-    r"([A-Z][\w.'’&-]*(?:,?\s+(?:[A-Z][\w.'’&-]*|of|the|&|ex|rel\.|et|al\.,?))*)\s+v(?:s)?\.?\s+$"
+    rf"\b({_WORD}(?:,?\s+(?:{_WORD}|of|the|&|ex|rel\.|et|al\.,?))*)\s+v(?:s)?\.?\s+$"
 )
 # What may follow a citation before the sentence goes on: pages, a year, a parallel citation.
 _TAIL = re.compile(
@@ -34,6 +45,8 @@ _TAIL = re.compile(
     r"(?:\s*[(\[][^()\[\]]{0,30}\d{4}[)\]])?"
 )
 _VERSUS = re.compile(r"\S+\s+v(?:s)?\.?\s+")
+# "Chicago & North Western Ry. Co." is not the case that is called "Chicago" for short.
+_LONGER = re.compile(r"\s*,?\s*&\s")
 _NOTE = re.compile(r"\s*\([^()]{0,400}\)")
 
 
@@ -118,7 +131,9 @@ def mentions(text: str, cited: list[Cited], names: dict[str, str]) -> list[tuple
         case_id = single.get(m[0].upper().replace("'", "").replace("’", ""))
         # The name in front of a citation is part of it, and so is a name inside one.
         near = cited[bisect_left(starts, m.start()) : bisect_right(starts, m.end() + 160)]
-        if case_id and not any(x.case_id == case_id for x in near):
+        if case_id and not (
+            _LONGER.match(text, m.end()) or any(x.case_id == case_id for x in near)
+        ):
             found.append((m.start(), m.end(), case_id))
     return [(_first_party(text, start), end, case_id) for start, end, case_id in found]
 

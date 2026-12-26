@@ -36,7 +36,7 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Answer key: every label read by at least two AI readers, now with the owner for review | In progress |
 | Test questions: templates written, waiting for the sealed answer key | In progress |
 | Citations between decisions, found and matched | Done |
-| Overruling extraction | NUMBERS |
+| Overruling extraction | Working. It names the right overruling decision for 53 of 88 development cases, and misses the target of 80%. [Why](docs/DESIGN.md#finding-overruling-links) |
 | Graph database and lookup tools | Done |
 | Text search, the baseline the graph has to beat | Keyword search done. Vector search built, models not chosen yet |
 | "Check a brief" demo, in the browser | Planned |
