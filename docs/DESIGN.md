@@ -194,7 +194,7 @@ A number lookup is not enough. In a sample of opinions since 2010, 41% of full U
 
 Every link stores how it was made, so that weaker kinds can be left out later. The weakest rest on a page alone, or on a page and a party such as "United States". The answer key has its own citation finder, so the graph is never checked against itself.
 
-**How well this works.** The program found 376,264 full citations and turned them, together with the short forms, into 307,292 links from an opinion to a decision. Two AI readers separately checked 200 full citations, 25 from each of eight periods. No person checked them. The sample has three gaps. It leaves out citations to orders. It leaves out short forms such as "Id." and "supra". And it leaves out every citation with words such as "overruled" nearby, because the author of the overruling extractor chose the sample and must not see those passages. Links near such words are therefore untested here.
+**How well this works.** The program found 376,264 full citations and turned them, together with the short forms, into 307,295 links from an opinion to a decision. Two AI readers separately checked 200 full citations, 25 from each of eight periods. No person checked them. The sample has three gaps. It leaves out citations to orders. It leaves out short forms such as "Id." and "supra". And it leaves out every citation with words such as "overruled" nearby, because the author of the overruling extractor chose the sample and must not see those passages. Links near such words are therefore untested here.
 
 | Opinions from | Right |
 |---|---|
