@@ -20,9 +20,21 @@ from .vectors import Vectors
 from .words import citations
 
 RESULTS = 4  # passages in one answer, so that one search cannot use up the reading budget
-_PER_DECISION = 2  # of those, unless there is nothing else
 _DEPTH = 1000  # rows asked of each search, more than the longest decision has
 _CANDIDATES = 50  # rows that are left for the reranker to read
+
+
+@dataclass(frozen=True)
+class Rules:
+    """How the lists become one answer. ``check_search`` changes these to show their worth."""
+
+    per_decision: int = 2  # passages of one decision in an answer, unless there is nothing else
+    citations_first: bool = True  # passages with the citation that was asked for come first
+    headings: bool = False  # the reranker also reads the name, citation and year of the decision
+    first_order: bool = True  # the order before reranking counts as much as the reranker's
+
+
+USUAL = Rules()
 
 
 @dataclass(frozen=True)
@@ -53,10 +65,10 @@ class Search:
         keywords: Keywords | None = None,
         vectors: Vectors | None = None,
         reranker: Reranker | None = None,
-        citations_first: bool = True,
+        rules: Rules = USUAL,
     ):
         self._passages, self._keywords, self._vectors = passages, keywords, vectors
-        self._reranker, self._citations_first = reranker, citations_first
+        self._reranker, self._rules = reranker, rules
 
     @classmethod
     def open(cls, data: Path, embedder: str, reranker: str) -> "Search":
@@ -92,8 +104,9 @@ class Search:
 
     def rank(self, query: str, allowed: np.ndarray) -> list[int]:
         """The rows of up to 50 passages, the best first."""
+        most = max(RESULTS, self._rules.per_decision)
         by_word, by_meaning = (
-            self._spread(search.search(query, allowed, _DEPTH), RESULTS)[:_CANDIDATES]
+            self._spread(search.search(query, allowed, _DEPTH), most)[:_CANDIDATES]
             if search
             else []
             for search in (self._keywords, self._vectors)
@@ -101,14 +114,20 @@ class Search:
         rows = merge([by_word, by_meaning])[:_CANDIDATES]
         texts = dict(zip(rows, self._passages.texts(rows), strict=True))
         if self._reranker and rows:
-            scores = self._reranker.scores(query, list(texts.values()))
+            scores = self._reranker.scores(query, self._read_by_reranker(rows, texts))
             reranked = [rows[n] for n in np.argsort(-scores, kind="stable")]
-            # The reranker sees what a passage says but not whose it is, and it gives names little
-            # weight. Keyword search knows both, so its order counts once more.
-            rows = merge([reranked, [row for row in by_word if row in texts]])
-        if self._citations_first and (cited := citations(query)):
+            # The reranker gives names little weight, so the order before it counts once more.
+            # Both lists must hold every passage. One that is missing from a list could never win.
+            rows = merge([reranked, rows]) if self._rules.first_order else reranked
+        if self._rules.citations_first and (cited := citations(query)):
             rows.sort(key=lambda row: -len(cited & self._citations(row, texts[row])))
-        return self._spread(rows, _PER_DECISION)
+        return self._spread(rows, self._rules.per_decision)
+
+    def _read_by_reranker(self, rows: list[int], texts: dict[int, str]) -> list[str]:
+        if not self._rules.headings:
+            return [texts[row] for row in rows]
+        headings = self._passages.headings(rows)
+        return [f"{line}\n{texts[row]}" for line, row in zip(headings, rows, strict=True)]
 
     def _citations(self, row: int, text: str) -> set[str]:
         """What a passage cites, and the citations of its own decision. A model that compares

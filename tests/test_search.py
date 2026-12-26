@@ -10,7 +10,7 @@ import pytest
 from counselrag.ingest.build import OPINION_SCHEMA
 from counselrag.retrieve import keywords, vectors
 from counselrag.retrieve.keywords import Keywords
-from counselrag.retrieve.search import Search, merge
+from counselrag.retrieve.search import Rules, Search, merge
 from counselrag.retrieve.store import Passages, write_passages
 from counselrag.retrieve.vectors import Vectors
 
@@ -50,6 +50,16 @@ class Reranker:
 
     def scores(self, query, passages):
         return -np.array([len(p) for p in passages], float)
+
+
+class Fixed:
+    """A search that always finds the same passages."""
+
+    def __init__(self, passages, *ids):
+        self.rows = [passages.ids.index(i) for i in ids]
+
+    def search(self, query, allowed, n):
+        return self.rows
 
 
 @pytest.fixture
@@ -155,12 +165,21 @@ def test_each_part_works_alone(passages):
     assert "ZETA" in names(by_meaning.search_passages(question, before="1981"))
 
 
+def test_a_passage_that_only_vectors_find_can_win(passages):
+    """Keywords alone fill all four places here, and the reranker prefers the fifth passage."""
+    by_word = Fixed(passages, "a/0/0", "a/0/1", "c/0/0", "d/0/0")
+    by_meaning = Fixed(passages, "b/0/0")
+    question = "May workers strike?"
+    assert "GAMMA" not in names(Search(passages, by_word).search_passages(question))
+    found = Search(passages, by_word, by_meaning, Reranker()).search_passages(question)
+    assert names(found)[0] == "GAMMA"
+
+
 def test_the_reranker_changes_the_order(passages):
     by_meaning = Vectors.load(passages, "stand-in", Embedder())
+    alone = Rules(first_order=False)
     plain, reranked = (
-        Search(passages, vectors=by_meaning, reranker=reranker).search_passages(
-            "a permit for ships"
-        )
+        Search(passages, None, by_meaning, reranker, alone).search_passages("a permit for ships")
         for reranker in (None, Reranker())
     )
     assert plain[0].text != OPINIONS[1][3] == reranked[0].text
@@ -169,12 +188,29 @@ def test_the_reranker_changes_the_order(passages):
 def test_a_cited_decision_comes_before_one_that_the_reranker_prefers(passages):
     by_meaning = Vectors.load(passages, "stand-in", Embedder())
     plain, corrected = (
-        Search(passages, vectors=by_meaning, reranker=Reranker(), citations_first=on)
+        Search(passages, vectors=by_meaning, reranker=Reranker(), rules=Rules(citations_first=on))
         for on in (False, True)
     )
     question = "a ferry, 703 U.S. 30"
     assert names(plain.search_passages(question))[0] == "ALPHA"
     assert names(corrected.search_passages(question))[0] == "DELTA"
+
+
+def test_the_reranker_can_read_whose_passage_it_is(passages):
+    rows = Fixed(passages, "b/0/0", "c/0/0")
+    asked = []
+
+    class Listening(Reranker):
+        def scores(self, query, passages):
+            asked.append(passages)
+            return super().scores(query, passages)
+
+    for headings in (False, True):
+        rules = Rules(headings=headings)
+        Search(passages, rows, None, Listening(), rules).search_passages("a union")
+    assert asked[0] == [OPINIONS[2][3], OPINIONS[3][3]]
+    assert asked[1][0].startswith("Gamma Co. v. National Labor Relations Board, 702 U.S. 20 (1960)")
+    assert asked[1][0].endswith(OPINIONS[2][3])
 
 
 def test_a_question_without_known_words_has_no_keyword_answer(passages):
