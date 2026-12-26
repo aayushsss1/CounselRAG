@@ -319,8 +319,10 @@ An overruled case is confirmed when two readers see the overruling. If they rely
 
 **What the readings showed** (measured 2026-12-25, before the owner's review):
 
-- The first two readers agreed on 91.2% of 615 items about whether a case was overruled (Cohen's kappa 0.84). When 35 settled overruled items were hidden among later ones, a reader gave the same answer as before 98.6% of the time.
-- 245 of the 276 listed cases were confirmed from a passage. 32 items went to the owner, including 30 cases that nothing else settles. One case has no usable passage and is left out.
+- The first two readers agreed on 92.0% of 615 items about whether a case was overruled (Cohen's kappa 0.85). When 40 settled items were hidden among later ones, a reader gave the same answer as before 98.8% of the time.
+- 253 of the 276 listed cases were confirmed from a passage. 23 items went to the owner, including 22 cases that nothing else settles. One case has no usable passage and is left out.
+- 15 open items were read once more, because an opinion often cites a case once and then uses only its name, and the first search missed those mentions. Nine were settled.
+- Later opinions or both readers pointed to 30 overruling decisions that the table does not credit. One was confirmed: *Brown* for *Plessy*. Readers rejected 24 and did not settle one. Four never mention the earlier case, so nobody could judge them. The cases in these last two groups are left out of the dated questions.
 - The table is incomplete. Of 382 candidate controls that were read, both readers independently saw that the Court had overruled or abandoned 22, although the table does not list them. A "never overruled" label taken from the table without reading would often be wrong. In all, 64 candidates were dropped, three of them because the review agent found that later decisions had rejected or left behind their rule.
 - 264 overruled cases have a control. Seven others are outside SCDB, and five lost theirs in the last checks. 138 controls have overruling language near a later citation.
 - The classifier that sees only metadata reaches 53.7% on all pairs and 51.4% on the test part, where chance alone varies by about 2.6 points. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.

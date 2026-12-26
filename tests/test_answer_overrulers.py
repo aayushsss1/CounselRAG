@@ -1,5 +1,6 @@
 import pytest
 
+from counselrag.evals import build
 from counselrag.evals.key import Overruled
 from counselrag.evals.overrulers import add, credited, same_case
 from counselrag.evals.reading import Opinion, excerpts
@@ -47,3 +48,38 @@ def test_a_later_mention_by_name_alone_is_shown():
     )  # fmt: skip
     found = excerpts([Opinion("x", "majority", text)], "800 U.S. 1", "Alpha v. Beta", 5, mentions=3)
     assert any("is rejected" in x.text and x.telling for x in found)
+
+
+def reading(answer, quote=""):
+    return {"answer": answer, "passage": "A" if quote else "", "quote": quote, "by": ""}
+
+
+def test_only_the_courts_own_words_confirm_a_decision(tmp_path):
+    """Both readers must see it, and at least one quotation must come from the Court."""
+    said = "that case is hereby overruled"
+    items, answers = [], {"E": [], "F": []}
+    cases = [  # who speaks, then the answers of both readers
+        ("both", "majority", "overruled", "overruled"),
+        ("dissent", "dissent", "overruled", "overruled"),
+        ("split", "majority", "overruled", "not_overruled"),
+        ("neither", "majority", "not_overruled", "not_overruled"),
+    ]
+    for n, (case_id, opinion, *found) in enumerate(cases, 1):
+        shown = [
+            {"later_id": "x", "later_case": "x", "opinion": opinion, "text": f"We say {said}."}
+        ]
+        items.append({"item": f"o{n:03d}", "case_id": case_id, "cite": "800 U.S. 1", "name": "Old",
+                      "year": 1900, "by": "x", "by_name": "New", "by_year": 1950,
+                      "excerpts": shown})  # fmt: skip
+        for reader, answer in zip(answers, found, strict=True):
+            answers[reader].append({"item": f"o{n:03d}", **reading(answer, said)})
+    build._write(tmp_path / "others_items.jsonl", items)
+    build._write(tmp_path / "others_unread.jsonl", [{"case_id": "silent", "by": "y"}])
+    for reader, lines in answers.items():
+        (tmp_path / "answers" / reader).mkdir(parents=True)
+        build._write(tmp_path / "answers" / reader / "packet_01.jsonl", lines)
+    build.correct(tmp_path)
+    kept = build._records(tmp_path / "corrections.jsonl")
+    unsure = build._records(tmp_path / "unsure_overrulers.jsonl")
+    assert [row["case_id"] for row in kept] == ["both"]
+    assert [row["case_id"] for row in unsure] == ["dissent", "silent", "split"]

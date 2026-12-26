@@ -286,7 +286,7 @@ def read_again(data: Path, folder: Path) -> dict:
             x.opinion in reading.COURT and x.telling and _squeeze(x.text) not in seen for x in found
         ):
             replaced.append(item["item"])
-            added.append({**item, "excerpts": passages.show(found)})
+            added.append({**item, "read_again": True, "excerpts": passages.show(found)})
     rng = random.Random(len(items))
     settled = [i for i in items if i["kind"] == "control" and status[i["item"]] == "settled"]
     for item in rng.sample(settled, min(len(settled), len(added) // 3)):
@@ -349,6 +349,8 @@ def settle(folder: Path, drop_doubtful: bool = False) -> dict:
             if third and answers.problem(third, third_items[number]):
                 third = None
             result = answers.settle(item["kind"], a[number], b[number], third, clear)
+            if result == "third reading" and item.get("read_again"):
+                result = "owner"  # it had its third reading before the search improved
             if drop_doubtful and result == "third reading" and item["kind"] == "control":
                 result = "excluded"
             if result == "settled" and item["kind"] == "overruled":
