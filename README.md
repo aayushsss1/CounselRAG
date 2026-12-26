@@ -36,8 +36,8 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Answer key: every label read by at least two AI readers, now with the owner for review | In progress |
 | Test questions: templates written, waiting for the sealed answer key | In progress |
 | Citations between decisions, found and matched | Done |
-| Overruling extraction | Planned |
-| Graph database and lookup tools | Done, waiting for the overruling links |
+| Overruling extraction | NUMBERS |
+| Graph database and lookup tools | Done |
 | Text search, the baseline the graph has to beat | Keyword search done. Vector search built, models not chosen yet |
 | "Check a brief" demo, in the browser | Planned |
 | Benchmark and results | Planned |
@@ -80,6 +80,15 @@ python -m counselrag.graph.build
 ```
 
 This finds the citations in every opinion, decides which decision each one means, and writes the links to `data/graph`. It takes several minutes. After a change to the matching rules, `--relink` repeats only the second half.
+
+```bash
+ollama pull qwen3.5:4b
+python -m counselrag.graph.overrulings --without held_out.txt
+```
+
+This finds the sentences that say a decision was overruled. Rules read the clear ones, and a small model that runs on your computer with [Ollama](https://ollama.com) works out what "it" and "they" mean in the rest. It takes a few minutes and can be stopped and started again.
+
+`held_out.txt` lists the decisions of the benchmark's test part, which the program must not read before the test. The list is published together with the results. Until then this step is only for the project itself, and the graph below can be built without it.
 
 ```bash
 python -m counselrag.graph.store

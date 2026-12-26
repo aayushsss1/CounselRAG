@@ -169,7 +169,9 @@ def _mention(cite, text: str, start: int, end: int, gap: str, before: list[Menti
             return Mention(start, end, "other")
         return Mention(start, end, "short", *key, name=cite.metadata.antecedent_guess or "")
     if isinstance(cite, SupraCitation):
-        return Mention(start, end, "supra", name=cite.metadata.antecedent_guess or "")
+        short, full = cite.metadata.antecedent_guess or "", _name(cite, gap)
+        # The library reads only "Graves" in "New York ex rel. Rogers v. Graves, supra".
+        return Mention(start, end, "supra", name=full if short and short in full else short)
     if isinstance(cite, IdCitation):
         return _id(cite, text, start, end, gap, before)
     return Mention(start, end, "other")

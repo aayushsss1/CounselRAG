@@ -207,10 +207,13 @@ def _one(mention, cases, decided, links, cited) -> tuple[str | None, str]:
             return found, "short form"
         return cases.find(mention, decided)
     if mention.form == "supra":
-        for case_id in reversed(cited):
-            if mention.name and same_name(mention.name, cases.by_id[case_id].name) != "none":
-                return case_id, "supra"
-        return None, "supra to something else"
+        names = {x: cases.by_id[x].name for x in reversed(cited)} if mention.name else {}
+        alike = [x for x, name in names.items() if same_name(mention.name, name) != "none"]
+        if not alike:
+            return None, "supra to something else"
+        # The latest one, unless the words fit another one better.
+        words = frozenset().union(*_words(mention.name))
+        return max(alike, key=lambda x: len(words & frozenset().union(*_words(names[x])))), "supra"
     if mention.page:
         case_id, how = cases.find(mention, decided)
         if case_id and (mention.name or how == "page"):

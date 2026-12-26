@@ -225,6 +225,12 @@ def test_supra_means_the_latest_case_with_that_name():
     assert links(text)[2] == ("f", "supra")
 
 
+def test_supra_prefers_the_case_that_fits_the_whole_name():
+    text = "Theta v. Kappa, 576 U. S. 1. Lambda v. Kappa, 576 U. S. 90. Theta v. Kappa, supra."
+    first, _, back = links(text)
+    assert back == (first[0], "supra")
+
+
 def test_an_old_id_can_name_another_page_of_the_volume():
     assert links("Alpha v. Beta, 163 U. S. 537; Gamma v. Delta, Id. 600.")[1] == (
         "b", "page and name",
