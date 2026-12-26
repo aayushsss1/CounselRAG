@@ -23,6 +23,11 @@ def test_spacing_and_dots_do_not_matter(text):
     assert cite_key(text) == (347, "US", 483)
 
 
+def test_a_reporter_can_have_a_number_in_its_name():
+    assert cite_key("205 L. Ed. 2d 518") == cite_key("205 L.Ed.2d 518") == (205, "LED2D", 518)
+    assert cite_key("99 L. Ed. 5") == (99, "LED", 5)
+
+
 @pytest.mark.parametrize("text", ["", "347 U.S. ___", "1954 U.S. LEXIS 2094x", "No. 12-3"])
 def test_incomplete_citations_have_no_key(text):
     assert cite_key(text) is None

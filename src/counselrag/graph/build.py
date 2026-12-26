@@ -22,7 +22,7 @@ import pyarrow.parquet as pq
 from ..ingest.match import cite_key, same_name
 from ..ingest.scdb import read_scdb
 from ..ingest.sources import CUTOFF
-from .cases import CaseNode, Cases, link
+from .cases import STRENGTH, CaseNode, Cases, link
 from .citations import Mention, find, normal_key
 
 EXTRACTOR = "citations-1"  # stored with every link; raise it when the rules change
@@ -198,11 +198,15 @@ def build(data: Path, workers: int, relink: bool = False) -> dict:
         ]),
         out / "cases.parquet",
     )  # fmt: skip
-    links = Counter((m["opinion_id"], m["cited"]) for m in mentions if m["cited"])
+    links = defaultdict(list)
+    for m in mentions:
+        if m["cited"]:
+            links[m["opinion_id"], m["cited"]].append(m["how"])
     pq.write_table(
         pa.Table.from_pylist([
-            {"opinion_id": opinion, "cited": case, "times": n, "extractor": EXTRACTOR}
-            for (opinion, case), n in sorted(links.items())
+            {"opinion_id": opinion, "cited": case, "times": len(hows), "extractor": EXTRACTOR,
+             "how": min((how for how in hows if how in STRENGTH), key=STRENGTH.index)}
+            for (opinion, case), hows in sorted(links.items())
         ]),
         out / "cites.parquet",
     )  # fmt: skip

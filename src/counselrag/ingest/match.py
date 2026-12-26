@@ -17,7 +17,7 @@ from functools import cache
 
 from .scdb import Decision
 
-_CITE = re.compile(r"^\s*(\d+)\s+(\D+?)\s+(\d+)\s*$")
+_CITE = re.compile(r"^\s*(\d+)\s+(\D+?(?:2d)?)\s+(\d+)\s*$")  # with "L. Ed. 2d"
 
 # Words that many unrelated cases share. They only count when a name has nothing else.
 _COMMON = set(

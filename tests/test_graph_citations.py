@@ -1,4 +1,5 @@
 from datetime import date
+from time import perf_counter
 
 import pytest
 
@@ -72,6 +73,19 @@ def test_early_decisions_are_longer_in_print_than_in_our_texts():
         assert cases.find(mention, date(1950, 1, 1))[0] == found
 
 
+def test_a_note_number_on_its_own_line_is_not_a_volume():
+    found = find("1 Wallace, 175.\n\n3\nId. 384.\n\n4\nId. 83.")
+    assert [(m.volume, m.page) for m in found] == [(68, 175), (68, 384), (68, 83)]
+    assert [m.volume for m in find("1 Wallace, 175; 3\nId. 384.")] == [68, 70]
+
+
+def test_odd_input_is_harmless_and_quick():
+    assert find("") == find(" \n") == []
+    started = perf_counter()
+    assert find("See 5" + "\n" * 20_000 + "end" + " " * 20_000 + "\n") == []
+    assert perf_counter() - started < 5
+
+
 def test_footnote_numbers_are_not_an_old_style_citation():
     old, new = "Alpha v. Beta, 163 U. S. 537. ", "Alpha v. Beta, 563 U. S. 537. "
     assert [m.form for m in find(old + "71 Ibid. 72 Post, at 12.")] == ["full", "full"]
@@ -130,6 +144,7 @@ CASES = Cases([
     node("d", "OMEGA v. SIGMA", 1896, "163 U.S. 700"),
     node("n", "ALPHA v. NATIONAL LABOR RELATIONS BOARD", 1896, "163 U.S. 800"),
     node("u", "UNITED STATES v. RHO", 1896, "163 U.S. 950"),
+    node("i", "in re IOTA", 1896, "163 U.S. 990"),
     node("e", "THETA v. KAPPA", 2015, "576 U.S. 1"),
     node("f", "LAMBDA v. KAPPA", 2015, "576 U.S. 90"),
     node("o", "Order v. Order", 1896, "163 U.S. 537", listed=False),
@@ -148,21 +163,29 @@ def links(text, year=2018):
         ("See Omega v. Sigma, 163 U. S. 700.", ("d", "page and name")),
         ("See 163 U. S. 700.", (None, "several there")),
         ("See Order v. Order, 163 U. S. 537.", ("o", "page and name")),
-        ("See Order v. Someone, 163 U. S. 537.", ("a", "page, other name")),
+        ("See Order v. Someone, 163 U. S. 537.", (None, "page, other name")),
         ("Certiorari denied, 163 U. S. 604.", (None, "an order")),
         ("On certiorari, 163 U. S. 537, we held so.", ("a", "page")),
         ("Certiorari denied, cf. Alpha v. Beta, 163 U. S. 537.", ("a", "page and name")),
         ("See Alpha v. NLRB, 163 U. S. 800.", ("n", "page and name")),
         ("We granted certiorari. 163 U. S. 900.", (None, "an order")),
         ("See 163 U. S. 604.", ("b", "inside")),
-        ("See Other v. United States, 163 U. S. 953.", (None, "not found")),
+        ("See United States v. Other, 163 U. S. 953.", (None, "not found")),
         ("See 163 U. S. 640.", (None, "not found")),  # too far for so short a text
         ("See Theta v. Kappa, 575 U. S. ___ (2015).", ("e", "year and name")),
         ("See Alpha v. Beta, 163 U. S. 540.", ("a", "inside and name")),
         ("See Alpha v. Beta, 163 U. S. 731.", ("a", "volume and name")),  # a misprint
         ("See Theta v. Kappa, 576 U. S. ___ (2015).", ("e", "volume and name")),
         ("See Nobody v. Kappa, 576 U. S. ___ (2015).", (None, "not found")),
-        ("See Someone v. Else, 163 U. S. 600.", ("b", "page, other name")),
+        ("See Someone v. Else, 163 U. S. 600.", (None, "page, other name")),
+        ("See In re Epsilon, 163 U. S. 600.", (None, "page, other name")),
+        ("See In re Iota, 163 U. S. 600.", ("i", "volume and name")),
+        ("See In re Iotta, 163 U. S. 600.", (None, "page, other name")),
+        ("See The Nickname Cases, 163 U. S. 600.", ("b", "page")),
+        ("See The Nickname Cases, 163 U. S. 604.", ("b", "inside")),
+        ("See United States v. Else, 163 U. S. 950.", ("u", "page and common name")),
+        ("Cert. denied, Order v. Order, 163 U. S. 537.", (None, "an order")),
+        ("Cert. denied, United States v. Else, 163 U. S. 950.", (None, "an order")),
     ],
 )
 def test_how_a_citation_is_matched(text, expected):
@@ -170,7 +193,8 @@ def test_how_a_citation_is_matched(text, expected):
 
 
 def test_a_decision_cannot_be_cited_before_it_exists():
-    assert links("See Theta v. Kappa, 576 U. S. 1.", year=1900) == [(None, "not found")]
+    for text in ("576 U. S. 1.", "576 U. S. 1 (2015).", "900 U. S. 1 (2015)."):
+        assert links("See Theta v. Kappa, " + text, year=2013) == [(None, "not found")]
 
 
 def test_a_list_of_orders_has_only_orders():
@@ -194,6 +218,24 @@ def test_short_forms_look_back():
         "Id., at 542. Gamma, supra, at 601. Unknown, supra. Alpha v. Beta, 12 F. 2d 34. Id., at 5."
     )
     assert [case for case, _ in links(text)] == ["a", "b", "a", "a", "b", None, None, None]
+
+
+def test_supra_means_the_latest_case_with_that_name():
+    text = "Theta v. Kappa, 576 U. S. 1. Lambda v. Kappa, 576 U. S. 90. Kappa, supra, at 92."
+    assert links(text)[2] == ("f", "supra")
+
+
+def test_an_old_id_can_name_another_page_of_the_volume():
+    assert links("Alpha v. Beta, 163 U. S. 537; Gamma v. Delta, Id. 600.")[1] == (
+        "b", "page and name",
+    )  # fmt: skip
+    assert links("Alpha v. Beta, 163 U. S. 537. Id. 600.")[1] == ("b", "page")
+    assert links("Alpha v. Beta, 163 U. S. 537; Some v. Else, id. 350.")[1][0] is None
+    assert links("Alpha v. Beta, 163 U. S. 537. The witness said so. Id. 600.")[1] == ("a", "id")
+
+
+def test_an_unknown_page_beside_a_known_one_is_the_same_case():
+    assert links("Alpha v. Beta, 163 U. S. 537, 99 L. Ed. 5.")[1] == ("a", "beside another")
 
 
 def test_a_short_form_without_a_page_needs_one_candidate():

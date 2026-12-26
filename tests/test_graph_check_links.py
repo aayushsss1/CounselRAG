@@ -31,7 +31,9 @@ def test_links_are_compared_and_the_notice_is_kept_apart(tmp_path):
         tmp_path / "graph/mentions.parquet",
         [{"citing": "s1", "cited": "s2"}, {"citing": "s2", "cited": "s1"}],
     )
-    assert compare(tmp_path)["2000"] == {
+    result = compare(tmp_path)
+    assert "1950" not in result
+    assert result["2000"] == {
         "both": 1,
         "only theirs": 1,
         "notice before the syllabus": 1,

@@ -23,15 +23,17 @@ _LONG = {
 }  # fmt: skip
 _MODERN = {"US": "US", "SCT": "SCT", "LED": "LED", "LED2D": "LED2D"}
 
+_BLANK = r"(?:[^\S\n]*\n){2,4}[^\S\n]*"
 # A page can end inside a citation, which leaves a blank line in it: "505 U. S.", "144, 156".
 _GAP = re.compile(
-    r"(?<=\d)\s*\n\s*\n\s*(?=U\.\s?S\.\s*[\d_–—-])"
-    r"|(?:(?<=\d\sU\.S\.)|(?<=\d\sU\.\sS\.))\s*\n\s*\n\s*(?=\d{1,4}(?:,|\s\())"
+    rf"(?<=\d){_BLANK}(?=U\.\s?S\.\s*[\d_–—-])"
+    rf"|(?:(?<=\d\sU\.S\.)|(?<=\d\sU\.\sS\.)){_BLANK}(?=\d{{1,4}}(?:,|\s\())"
     r"|[^\S\n]{2,}(?!\n)|[^\S\n]*(?<!\n)\n(?!\s*\n)\s*"
 )
 _DASHES = re.compile(r"(?<=[SCtd]\.)(\s*)([-–—]{2,})")
 _YEAR = re.compile(r"[\s\d,\-–—_n.&*]{0,40}\((?:[A-Z][^()\d]{0,25})?(1[789]\d\d|20\d\d)\)")
 _BARE_PAGE = re.compile(r"\s*,?\s*(\d{1,4})\b(?!\s+[A-Z][a-z]*\.)")
+_ALONE = re.compile(r"\d+[^\S\n]*\n")
 _LAST_OLD_STYLE = 300  # U.S. volume of 1937, when opinions had stopped writing "18 Id. 30"
 _LIST = re.compile(r"(?:[\s\d,;.()&\-–]|and)*")
 _UNKNOWN_BOOK = re.compile(r"\d{1,3}\s+[A-Z][\w.&'’ ]{1,40},?\s+\d{1,4}\b")
@@ -86,10 +88,17 @@ def normal_key(volume: int, reporter: str, page: int | None) -> tuple[str, int, 
 def find(text: str) -> list[Mention]:
     """All citations in order. Those of other courts are kept as "other", because "Id." after
     one of them does not mean a decision of this Court."""
+    if not text.strip():
+        return []
+    stored = text
     text, places = _one_space(text)
     # The library knows "576 U. S. ___" but not "576 U. S. ----". The length stays the same.
     text = _DASHES.sub(lambda m: m[1] + "_" * len(m[2]), text)
-    ours = [(*m.span(), m) for m in _OURS.finditer(text)]
+    ours = [
+        (*m.span(), m)
+        for m in _OURS.finditer(text)
+        if not (m["same"] and _is_footnote_number(stored, _back(m.start(), places)))
+    ]
     spans = [(start, end) for start, end, _ in ours]
     theirs = [
         (*cite.span(), cite) for cite in get_citations(text) if not _overlaps(cite.span(), spans)
@@ -117,6 +126,12 @@ def _one_space(text: str) -> tuple[str, list[tuple[int, int]]]:
         left_out += len(gap[0]) - 1
         places.append((gap.end() - left_out, left_out))
     return "".join(parts) + text[last:], places
+
+
+def _is_footnote_number(stored: str, start: int) -> bool:
+    """In "3", new line, "Id. 384." the 3 is the number of a note, not of a volume."""
+    before = stored[:start].rpartition("\n")[2]
+    return not before.strip() and bool(_ALONE.match(stored, start))
 
 
 def _back(position: int, places: list[tuple[int, int]]) -> int:
@@ -156,7 +171,7 @@ def _mention(cite, text: str, start: int, end: int, gap: str, before: list[Menti
     if isinstance(cite, SupraCitation):
         return Mention(start, end, "supra", name=cite.metadata.antecedent_guess or "")
     if isinstance(cite, IdCitation):
-        return _id(text, start, end, before)
+        return _id(cite, text, start, end, gap, before)
     return Mention(start, end, "other")
 
 
@@ -191,7 +206,7 @@ def _name(cite, gap: str) -> str:
     if found and not _UNKNOWN_BOOK.search(found[2]):
         first = re.sub(rf"^(?:(?:{_SMALL})\s+)+", "", found[1]).strip()
         return f"{first} v. {_AFTER_NAME.sub('', found[2])}"
-    if not found and not isinstance(cite, re.Match):
+    if not found and isinstance(cite, FullCaseCitation):
         sides = [cite.metadata.plaintiff, cite.metadata.defendant]
         if all(s and s[:12] in gap for s in sides):
             return " v. ".join(sides)
@@ -199,12 +214,14 @@ def _name(cite, gap: str) -> str:
     return one[1] if one else ""
 
 
-def _id(text: str, start: int, end: int, before: list[Mention]) -> Mention:
+def _id(cite, text: str, start: int, end: int, gap: str, before: list[Mention]) -> Mention:
     """In old opinions "Id. 30" can be another decision, on page 30 of the same volume.
     "Id., at 30" is always a page of the decision just cited."""
-    last, page = _last_cited(before), _BARE_PAGE.match(text, end)
-    if last and page:
-        return Mention(start, page.end(), "id", last.reporter, last.volume, int(page[1]))
+    last = _last_cited(before)
+    page = _BARE_PAGE.match(text, start + len(cite.matched_text()))
+    # With other words in between and no case name, it can be a page of the trial record.
+    if last and page and ((name := _name(cite, gap)) or _ONLY_PIN.fullmatch(gap)):
+        return Mention(start, page.end(), "id", last.reporter, last.volume, int(page[1]), name)
     return Mention(start, end, "id")
 
 
