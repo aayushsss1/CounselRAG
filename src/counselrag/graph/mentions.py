@@ -122,10 +122,8 @@ def mentions(text: str, cited: list[Cited], names: dict[str, str]) -> list[tuple
     found = [(_with_name(text, x), _without_stop(text, x), x.case_id) for x in cited]
     owners = defaultdict(set)
     for case_id in {x.case_id for x in cited}:
-        for party in re.split(r"\sv(?:s|ersus)?\.?\s", names[case_id], flags=re.I)[:2]:
-            # "DEMPSEY, KEEPER OF THE ARKANSAS STATE PENITENTIARY" is called Dempsey.
-            for word in _words(party.split(",")[0])[0] - _NOT_A_NAME:
-                owners[word].add(case_id)
+        for word in party_words(names[case_id]):
+            owners[word].add(case_id)
     single = {word: next(iter(cases)) for word, cases in owners.items() if len(cases) == 1}
     for m in re.finditer(r"\b[A-Z][A-Za-z'’]{2,}\b", text) if single else ():
         case_id = single.get(m[0].upper().replace("'", "").replace("’", ""))
@@ -136,6 +134,15 @@ def mentions(text: str, cited: list[Cited], names: dict[str, str]) -> list[tuple
         ):
             found.append((m.start(), m.end(), case_id))
     return [(_first_party(text, start), end, case_id) for start, end, case_id in found]
+
+
+def party_words(name: str) -> set[str]:
+    """The words, in capitals, by which an opinion may call a decision for short."""
+    found: set[str] = set()
+    for party in re.split(r"\sv(?:s|ersus)?\.?\s", name, flags=re.I)[:2]:
+        # "DEMPSEY, KEEPER OF THE ARKANSAS STATE PENITENTIARY" is called Dempsey.
+        found |= _words(party.split(",")[0])[0] - _NOT_A_NAME
+    return found
 
 
 def _without_stop(text: str, x: Cited) -> int:

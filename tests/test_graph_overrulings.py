@@ -8,6 +8,7 @@ from counselrag.graph.overrule import picked
 from counselrag.graph.overrulings import (
     Opinion,
     answer,
+    calls,
     find,
     read,
     read_held_out,
@@ -198,6 +199,13 @@ def test_every_decision_in_the_words_is_noted():
     x = opinion(text, "late", alpha="701 U. S. 1", beta="702 U. S. 2", gamma="703 U. S. 3")
     (link,), _ = find([x], CASES, 1, {"alpha"})
     assert (link.overruled, link.names) == ("beta", {"alpha", "beta", "gamma"})
+
+
+def test_a_short_name_of_a_test_decision_is_noticed():
+    x = opinion("See 702 U. S. 2.", "late", beta="702 U. S. 2")
+    assert calls("The Beta rule falls with it.", x, CASES, {"beta"})
+    assert not calls("The Gamma rule falls with it.", x, CASES, {"beta"})
+    assert not calls("The Beta rule falls with it.", x, CASES, {"alpha"})
 
 
 def test_an_opinion_cannot_report_a_later_overruling():

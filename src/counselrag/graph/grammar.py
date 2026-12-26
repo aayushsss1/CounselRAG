@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 
 ONE = r"§\d+§"
-_JOIN = r"(?:\s*(?:,|;|&|and|or|as well as|nor|see also|both))+\s*"
+_JOIN = r"(?:\s*(?:,|;|&|and|or|as well as|nor|both))+\s*"
 MANY = rf"{ONE}(?:{_JOIN}{ONE})*"
 _BE = r"(?:is|are|was|were|be|been|being|stands?|stood)"
 _ADVERB = (
@@ -48,8 +48,12 @@ _ACTIVE = re.compile(
 _CHAIN = re.compile(
     rf"({ONE}),?\s+(?:(?:which|that)\s+)?(?:\w+\s+){{0,2}}overrul(?:ed|ing)\s+$", re.I
 )
+# "§1§ was questioned in §2§, and overruled in §3§" is about §1§
+_GOES_ON = re.compile(r"\s*,?\s*and\b(?!.*\bboth\b)|\s*,\s*(?:is|was|has)\b", re.I)
+_CARRIED = re.compile(rf"({ONE})[^§;]{{1,80}}\b(?:in|by|on|upon|with)\s+$")
 _WHICH_WE = re.compile(
     rf"({ONE}),?\s+(?:which|that)\s+we\s+(?:(?:now|today|hereby|expressly|therefore)\s+)*overrule\b"
+    r"(?!\s+(?:only|when|if)\b)"
 )
 _NOUN = re.compile(
     rf"(?i)\b(?:the|its|our|this|that) (?:\w+ )?overruling of (?:the )?(?:\w+ in )?(?P<whom>{MANY})"
@@ -57,7 +61,7 @@ _NOUN = re.compile(
 # What is left of a long name in front of its token: "Louisville, C., & C. R. Co. v. §1§"
 _REST = r"(?:(?:[A-Z&][\w.,&’'-]*|of|and|the|ex|rel\.|v\.|re)\s+){0,10}?"
 _BY = re.compile(
-    r"\s*,?\s*(?i:(?:(?!(?:and|but|while|when|where|which)\b)\w+,?\s+){0,5}?(?:by|in)\s+(?!part\b|effect\b)(?:the\s+)?(?:\w+\s+){0,3}?)"
+    r"\s*,?\s*(?i:(?:(?!(?:and|but|while|when|where|which|reasons?|given|noted|explained|said|stated)\b)\w+,?\s+){0,5}?(?:by|in)\s+(?!part\b|effect\b)(?:the\s+)?(?:\w+\s+){0,3}?)"
     rf"{_REST}({ONE})"
 )
 _NEXT = re.compile(
@@ -71,6 +75,10 @@ _REPORTED = re.compile(
     r"(?:\s+(?:decision|holding|conclusion|judgment|opinion|today|that|in|its|partial|to|and|we"
     r"|should|must))*"
     rf"\s+overrul(?:es?|ing)(?:\s+of)?\s+(?:\w+\s+){{0,3}}?(?P<whom>{MANY})"
+)
+_NEXT_VERB = re.compile(
+    r",?\s+(?!(?:to|in|into|insofar|so|as|on|for|from|because|and|or|but|by|with|without|which|that"
+    r"|where|when|since|today|only|pro|sub|at|the|if|until|rather|not)\b)[a-z]"
 )
 _NEW_CLAUSE = re.compile(
     r",?\s*(?:is|are|was|were|has|had|have|remains?|stands?|does|did|holds?|held)\b"
@@ -126,7 +134,7 @@ _DECIDED = re.compile(
 # "We hold that it does not, and overrule §1§": the "not" belongs to the part before. So does the
 # one in "Because it cannot stand, §1§ is overruled".
 _CLAUSE = re.compile(
-    r"(?i:^\s*(?:because|since|although|though|while)\b[^,]*,\s)|"
+    r"(?i:^\s*(?:because|since|although|though|while)\b[^,]*,\s(?=§|(?:we|it|they|this|these|those|the|our|both)\b))|"
     r"(?<![A-Z])(?<!\bv)(?<!\bPub)\.(?=\s+\D)|[;:](?!\s*(?:(?:and|or) )?that\b)"
     r"|(?<=[a-z)”§])\.\d{1,2}(?=\s+[A-Z])"
     r"|,\s*(?:and|but)\s(?=\s*(?:we|it|they|now|therefore|accordingly|hereby|overrul))"
@@ -271,7 +279,11 @@ def _noun(sentence: str, court: bool) -> list[tuple[int, int | None, bool]]:
 
 def _passive(sentence: str, court: bool) -> list[tuple[int, int | None, bool]]:
     """ "§1§ was overruled by §2§", "§1§, overruled, §2§", "§1§ must be, and is, overruled"."""
-    out = [(_number(m[1]), HERE, False) for m in _WHICH_WE.finditer(sentence) if court]
+    out = [
+        (_number(m[1]), HERE, False)
+        for m in _WHICH_WE.finditer(sentence)
+        if court and not _doubtful(_clause(sentence, m.start()), court)
+    ]
     for m in _PASSIVE.finditer(sentence):
         after = re.sub(r"^\s*\([^()]*\)(?=\s*(?:by|in)\b)", "", sentence[m.end() :])
         # In "see §1§; §2§, overruled by §3§" only the last one was overruled. So is only one in
@@ -296,7 +308,9 @@ def _passive(sentence: str, court: bool) -> list[tuple[int, int | None, bool]]:
         else:
             by = UNNAMED
         part = bool(_PART.search(m["mid"] + after[:90]))
-        if chain := _CHAIN.search(sentence, 0, at):
+        if _GOES_ON.match(m["mid"]) and (first := _CARRIED.search(sentence, 0, at)):
+            who = [_number(first[1])]
+        elif chain := _CHAIN.search(sentence, 0, at):
             # "§1§, which overruled §2§, was itself overruled by §3§"
             first = _number(chain[1])
             out += [(n, first, False) for n in who]
@@ -345,8 +359,8 @@ def _active(sentence: str, court: bool) -> list[tuple[int, int | None, bool]]:
             by = UNNAMED
         around = sentence[max(0, m.start() - 20) : m.end() + 90]  # "to that extent overruled §1§"
         part = bool(_PART.search(around))
-        whom = _listed(m["whom"])
-        if len(whom) > 1 and _NEW_CLAUSE.match(sentence, m.end()):
+        whom = _numbers(m["whom"].split(";")[0]) if word == "overruling" else _listed(m["whom"])
+        if len(whom) > 1 and (_NEXT_VERB if by == HERE else _NEW_CLAUSE).match(sentence, m.end()):
             whom.pop()  # "We overrule §1§, and §2§ is reaffirmed"
         out += [(n, by, part) for n in whom if n != by]
     return out

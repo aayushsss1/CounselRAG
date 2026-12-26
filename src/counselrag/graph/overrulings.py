@@ -28,7 +28,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .grammar import HERE, LOOK_BACK, claims, open_questions
-from .mentions import Cited, Tokens, mentions, with_tokens
+from .mentions import Cited, Tokens, mentions, party_words, with_tokens
 from .overrule import LETTERS, MODEL, OPTIONS, PROMPT, SYSTEM, ask
 from .store import OVERRULINGS
 
@@ -299,6 +299,14 @@ def answer(
     return known
 
 
+def calls(words: str, opinion: Opinion, cases: dict, held_out: Set[str]) -> bool:
+    """Whether the words may call one of the held-out decisions that the opinion cites by its
+    short name, as in "the Beta rule"."""
+    said = set(re.findall(r"[A-Z]+", re.sub(r"['’]", "", words).upper()))
+    secret = (cases[y.case_id][0] for y in opinion.cited if y.case_id in held_out)
+    return any(said & party_words(name) for name in secret)
+
+
 def read_held_out(file: Path, cases: Iterable[str]) -> set[str]:
     """One decision on each line. Some ids have spaces in them, such as "cite:700 U.S. 1"."""
     found = {line.strip() for line in file.read_text("utf-8").splitlines()} - {""}
@@ -331,11 +339,13 @@ def main() -> None:
     answers = answer(unclear, graph / "overrule_answers.jsonl", args.model, seconds=args.seconds)
     if left := sum(x.key not in answers for x in unclear):
         raise SystemExit(f"{left} not asked yet. Run this again to go on.")
-    texts = {x.opinion_id: x.text for x in opinions}
+    by_id = {x.opinion_id: x for x in opinions}
     rows = settle(links, unclear, answers, args.model)
     for row in rows:
-        words = texts[row["opinion_id"]][row["start"] : row["end"]]
-        row["evidence"] = HIDDEN if held_out & row.pop("names") else " ".join(words.split())
+        opinion = by_id[row["opinion_id"]]
+        words = " ".join(opinion.text[row["start"] : row["end"]].split())
+        secret = held_out & row.pop("names") or calls(words, opinion, cases, held_out)
+        row["evidence"] = HIDDEN if secret else words
     out = graph / ("overrulings_masked.parquet" if args.masked else "overrulings.parquet")
     pq.write_table(pa.Table.from_pylist(rows, OVERRULINGS), out)
     pairs = {(row["overruled"], row["overruling"]) for row in rows}
