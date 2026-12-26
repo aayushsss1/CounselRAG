@@ -194,7 +194,7 @@ A number lookup is not enough. In a sample of opinions since 2010, 41% of full U
 
 Every link stores how it was made, so that weaker kinds can be left out later. The weakest rest on a page alone, or on a page and a party such as "United States". The answer key has its own citation finder, so the graph is never checked against itself.
 
-**How well this works.** The program found 376,264 full citations and turned them, together with the short forms, into 307,292 links from an opinion to a decision. Two AI readers separately checked 200 full citations, 25 from each of eight periods. No person checked them. The sample has three gaps. It leaves out citations to orders. It leaves out short forms such as "Id." and "supra". And it leaves out every citation with words such as "overruled" nearby, because the author of the overruling extractor chose the sample and must not see those passages. Links near such words are therefore untested here.
+**How well this works.** The program found 376,264 full citations and turned them, together with the short forms, into 307,295 links from an opinion to a decision. Two AI readers separately checked 200 full citations, 25 from each of eight periods. No person checked them. The sample has three gaps. It leaves out citations to orders. It leaves out short forms such as "Id." and "supra". And it leaves out every citation with words such as "overruled" nearby, because the author of the overruling extractor chose the sample and must not see those passages. Links near such words are therefore untested here.
 
 | Opinions from | Right |
 |---|---|
@@ -310,7 +310,7 @@ Parquet files are the source of truth. The graph loads into [LadybugDB](https://
 
 ### Retrieval
 
-Built, except that the models are not chosen yet and the vectors for the whole collection are not made. `python -m counselrag.retrieve.build` makes the indexes, and one function, `search_passages`, uses them.
+Built, except that the models are not chosen yet. The vectors for the whole collection are made with the first candidate, `granite-small`. `python -m counselrag.retrieve.build` makes the indexes, and one function, `search_passages`, uses them.
 
 **Passages.** There are 494,341, with a median of 1,300 characters, which is about 285 tokens. A cut follows a paragraph if one ends between 600 and 2,000 characters, and otherwise a sentence. 88% of the cuts are at a line break, and 0.4% are inside a sentence, where the text goes on for too long without the end of one. The table holds positions, not text, so a passage is always read from the stored opinion.
 
@@ -357,7 +357,24 @@ Built, except that the models are not chosen yet and the vectors for the whole c
 | `reranker-alone heading` | 100% | 100% | 1.42 | 67% | 100% | 77% | 67% |
 | `citations-anywhere` | 83% | 80% | 1.15 | 73% | 100% | 58% | 67% |
 
-**So far the full search is not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. One variant, `reranker-alone heading`, is ahead of keywords on one kind, name and words, with 77% against 65%. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
+**All parts, on the whole collection** of 494,341 passages, with 100 questions of each kind and the same two models:
+
+`check_search --model granite-small --reranker ettin-32m --each 100 --rules heading --rules one --rules reranker-alone --rules citations-anywhere`
+
+| | Itself | Citing | Decisions | Name only | Exact words | Name and words | Same case |
+|---|---|---|---|---|---|---|---|
+| Keywords | 93% | 100% | 2.07 | 64% | 98% | 64% | 37% |
+| Vectors | 98% | 25% | 0.29 | 18% | 34% | 26% | 25% |
+| Merged | 94% | 100% | 2.09 | 54% | 84% | 42% | 31% |
+| **Merged and reranked, the full search** | 58% | 100% | 2.95 | 72% | 97% | 54% | 33% |
+| `heading` | 100% | 100% | 1.97 | 58% | 97% | 63% | 32% |
+| `one` | 61% | 100% | 3.33 | 74% | 91% | 44% | 36% |
+| `reranker-alone` | 29% | 100% | 3.30 | 83% | 97% | 44% | 35% |
+| `citations-anywhere` | 51% | 96% | 2.60 | 72% | 97% | 54% | 34% |
+
+With 100 questions, a difference of less than about 12 points can be chance. The whole collection shows something that the sample hid: when a question gives a decision's name and citation, the full search returns a passage of that decision in only 58% of cases, because passages that cite it take the places. If the reranker also reads the heading, that is 100%, but the answers then show fewer of the decisions that cite it (1.97 against 2.95), and those are the ones that say whether it was overruled. Development questions decide which matters more.
+
+**On the sample, the full search was not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. One variant, `reranker-alone heading`, is ahead of keywords on one kind, name and words, with 77% against 65%. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
 
 What the tables say about the rules:
 
@@ -403,14 +420,37 @@ Notes such as "overruled by X on date Y" appear on passages in both the flat lis
 
 **Limits, equal for all models:** six tool calls and 6,000 tokens of retrieved text per question. Reasoning tokens are not capped equally, because models use them differently. They are measured and reported.
 
+Choices made when the loop was built (`agent/`):
+
+- 6,000 tokens are counted as 24,000 characters of whatever the tools return, because each model counts tokens in its own way. Case lists hold more tokens per character than prose (about 2.5 characters a token against 3.8), so the tokens of the longest prompt are reported too. If an answer would go over the limit, results are left out from its end and the model is told how many.
+- A call with a mistake in it counts, and the model is told what was wrong. A list with one item may be written without brackets, and empty arguments are ignored, because small models do both.
+- When there is no overruling record, the tool says that the records are incomplete and that the text should be searched too. That is true, and without it the model took an empty record for an answer.
+- Single-shot retrieval gets as many passages as fit into the same 24,000 characters, so it is not held back by reading less.
+- All conditions with tools have the same instructions, word for word. What differs is the list of tools and what they return: only `list` and `graph` have the notes about overrulings on passages and the advice about incomplete records. The closed-book and single-shot conditions share every sentence that is not about tools, and get the same free turn before the answer, so a model that can think may do so in every condition.
+- Notes and passages can show overrulings from after the date in a question, always with their dates. Text search returns later opinions too, so no condition is spared this.
+- An error in the program stops the run. Only mistakes in the model's own calls are reported to the model. If the model server fails three times on a question, that counts as no usable answer.
+- Each answer is stored with a hash of the instructions, tool descriptions, limits, questions, graph and search index, and with the version of the model file. A stopped run goes on only if all of them are the same.
+- The lookup without a model knows how the questions are worded. It uses the name together with the citation, and searches a judge's note only among the decisions of the year that the question gives. The first version ignored the name and the year, and would have made language models look more useful than they are.
+- The instructions were changed in two rounds, after reading wrong answers of Qwen3.5 4B to 40 development questions, 20 of them about overruled decisions. Every change applies to all conditions:
+
+  | Version | Written after the mistakes of | What it added |
+  |---|---|---|
+  | `answer-1` | | |
+  | `answer-2` | `graph`, which stopped at an empty record, and called an overruling "in part" when the record did not say how much was overruled | Search the text before saying that nothing overruled a decision. If it is unclear how much was overruled, answer `overruled` |
+  | `answer-3` | `text`, which named decisions that only report an overruling, and gave citations it had not read | Name the decision that did it. Copy names, citations and years from what was read |
+
+  With `answer-1`, `graph` had 32 of 40 right and `text` 29. That difference means little: each was right alone on 7 and 4 questions, and the 95% interval runs from 10 points worse to 28 points better. `graph` recognised 12 of the 20 overruled decisions and `text` 15, but `text` named the right overruling decision for only 11, and called 2 of the 20 controls overruled.
+
 ### Answers
 
-The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. Status is one of:
+The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. The answer is always a separate last step in a fixed JSON format, with the explanation first. Models that can think do so before their tool calls but not in this step, because the small model once thought until no room was left for its answer. An answer in the wrong form is not repaired. It counts as "no usable answer" and is reported.
+
+Status is one of:
 
 | Status | Meaning |
 |---|---|
 | `overruled` | By the date in the question, the Court had overruled the decision |
-| `overruled_in_part` | By that date, the Court had overruled part of it |
+| `overruled_in_part` | By that date, the Court had overruled only part of it. If it is not clear whether all of it was overruled, the answer is `overruled` |
 | `no_overruling_found` | The collection contains or mentions the decision, and by that date nothing in the collection overruled it |
 | `cannot_determine` | The decision appears nowhere in the collection, or the date is after the collection ends (31 July 2020) |
 
@@ -422,7 +462,7 @@ Every model gets these definitions in the same words. They are fixed and publish
 - **Frontier:** Claude Opus 5.6, with the effort level reported and a small effort sweep on development questions.
 - **Reading model for the graph:** Qwen3.5 4B also finds what "it" and "they" refer to when the graph is built (see "Finding overruling links"). Every system that uses the graph gets the same links.
 - **Historical baseline:** the original fine-tuned Gemma 2B, on development questions only.
-- **Tuning effort:** each model gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged.
+- **Tuning effort:** each model and each main condition (`text` and `graph`) gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged. A change made because of one condition's mistakes applies to all.
 
 **Training data never contains Claude output.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. If fine-tuning happens, correct tool paths come from running queries on the graph, and any reasoning text comes from an openly licensed model. Training examples cover every condition equally, so tuning does not favour the graph, and H1 is also reported for the untuned model.
 
@@ -541,7 +581,10 @@ That is about 4,200 runs for a model that does everything, plus about 1,700 for 
 
 ### Scoring and statistics
 
-- The main score is exact match on status, overruling case and year. No AI judge is involved.
+- For the overruling set, an answer is right if it says rightly whether the decision was overruled, and if so names the overruling decision and the year. Whole or in part is scored separately (see "Scope" under [the answer key](#the-answer-key)). No AI judge is involved.
+- An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong.
+- The model names one overruling case. If several overruled the decision, any of them is right, with its own year. The case is right if its citation is, or if both parties and the year are. A wrong citation beside a right name is counted by the citation check, not here.
+- Where the key is unsure which case did the overruling, only the status is scored.
 - Correct, wrong and declined rates are reported separately.
 - The bootstrap interval, which resamples groups, decides H1. McNemar's test on the same questions is reported beside it.
 - With 380 items and 80% power, H1 can detect a difference of about 8 points if the systems disagree on 30% of questions, and about 9 points at 40%. The real disagreement rate comes from development data.
@@ -635,6 +678,10 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-25, exception.** To find the cause of the five wrong links described above, the author looked at the grammar of two sentences that also name a test decision. Every name and content word was blanked out, so only words such as "overruling", "and" and the punctuation were visible.
 - **2026-12-25, change.** One example that was read to improve the rules named a test case, so that case moved to development. Since then the program hides such passages, and a script checks every text that was read. The script names the sealed files, so it is kept beside the key and not in this repository.
 - **2026-12-26, correction.** An independent review of "Check a brief" found one overruled decision that was shown as not overruled, because the official table prints the wrong page for it, and invented names that passed unnoticed when the name was written in short form. Both are fixed, and the build and `measure.mjs` now look for such cases.
+- **2026-12-26, correction.** The source gives 910 rows from before October 1956 a citation in "L. Ed. 2d", a series that did not exist yet. They now have "L. Ed.". In the graph this added 3 links to 307,292 and removed none, and 901 decisions can now be found by that citation.
+- **2026-12-26, correction.** The scoring program wanted "overruled" and "overruled in part" to match exactly, although this document already said that both count as right in the main score. An independent review found the contradiction before any reported run, and the program now follows the document. The trial figures here use the corrected rule.
+- **2026-12-26, change of the instructions.** `answer-2` was written after looking only at the mistakes of the `graph` condition. To make up for it, `text` got a round of its own, `answer-3`. See the choices under [Tools](#tools).
+- **2026-12-26, change.** A list of decisions that was printed to check the lookup named one test case. It said nothing about overruling, but the case moves to development when the key is sealed. The script that checks such texts now stops the command instead of only reporting.
 
 ## Licence, budget and review
 
