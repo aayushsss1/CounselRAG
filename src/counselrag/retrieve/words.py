@@ -32,6 +32,7 @@ _CITATION = re.compile(
     rf"|(?:{_EARLY})\b\.?),?\s*(?:(?P<page>\b\d{{1,4}})\b|at\b|[_\-–—])",
     re.IGNORECASE,
 )
+_FULL = re.compile(r"\d+(?:us|sct|led|led2d)\d+")
 _INITIALS = re.compile(r"\b(?:[A-Z]\.\s?){2,}|\b(?:[a-z]\.){2,}")
 _WORD = re.compile(r"[a-z0-9]+")
 _stemmer = Stemmer.Stemmer("english")
@@ -45,6 +46,11 @@ def words(text: str) -> list[str]:
     text = _AGENCY.sub(lambda agency: _AGENCIES[agency[0]], text).lower()
     text = re.sub(r"\bco-(?=[a-z])", "co", re.sub(r"['’](?:s\b)?", "", text))
     return [_stem(word) for word in _WORD.findall(text) if word not in _COMMON]
+
+
+def citations(text: str) -> set[str]:
+    """Only the full citations of this Court's decisions, as ``words`` writes them."""
+    return {word for word in words(text) if _FULL.fullmatch(word)}
 
 
 def _one_word(found: re.Match) -> str:

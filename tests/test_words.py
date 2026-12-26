@@ -1,6 +1,6 @@
 import pytest
 
-from counselrag.retrieve.words import words
+from counselrag.retrieve.words import citations, words
 
 
 @pytest.mark.parametrize(
@@ -53,3 +53,8 @@ def test_two_spellings_of_one_thing(a, b):
 
 def test_us_is_not_the_united_states():
     assert words("before us") == ["befor", "us"]
+
+
+def test_only_full_citations_of_this_court_count_as_citations():
+    text = "Alpha, 715 U. S. 10; Beta, 6 Wheat. 204; 715 U. S., at 12; 12 F. 2d 34; No. 7"
+    assert citations(text) == {"715us10", "19us204"}
