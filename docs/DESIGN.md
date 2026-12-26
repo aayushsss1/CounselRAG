@@ -431,7 +431,15 @@ Choices made when the loop was built (`agent/`):
 - An error in the program stops the run. Only mistakes in the model's own calls are reported to the model. If the model server fails three times on a question, that counts as no usable answer.
 - Each answer is stored with a hash of the instructions, tool descriptions, limits, questions, graph and search index, and with the version of the model file. A stopped run goes on only if all of them are the same.
 - The lookup without a model knows how the questions are worded. It uses the name together with the citation, and searches a judge's note only among the decisions of the year that the question gives. The first version ignored the name and the year, and would have made language models look more useful than they are.
-@@TUNING@@
+- The instructions were changed in two rounds, after reading wrong answers of Qwen3.5 4B to 40 development questions, 20 of them about overruled decisions. Every change applies to all conditions:
+
+  | Version | Written after the mistakes of | What it added |
+  |---|---|---|
+  | `answer-1` | | |
+  | `answer-2` | `graph`, which stopped at an empty record, and called an overruling "in part" when the record did not say how much was overruled | Search the text before saying that nothing overruled a decision. If it is unclear how much was overruled, answer `overruled` |
+  | `answer-3` | `text`, which named decisions that only report an overruling, and gave citations it had not read | Name the decision that did it. Copy names, citations and years from what was read |
+
+  With `answer-1`, `graph` had 32 of 40 right and `text` 29. That difference means little: each was right alone on 7 and 4 questions, and the 95% interval runs from 10 points worse to 28 points better. `graph` recognised 12 of the 20 overruled decisions and `text` 15, but `text` named the right overruling decision for only 11, and called 2 of the 20 controls overruled.
 
 ### Answers
 
@@ -573,7 +581,7 @@ That is about 4,200 runs for a model that does everything, plus about 1,700 for 
 
 ### Scoring and statistics
 
-- For the overruling set, an answer is right if it says rightly whether the decision was overruled, and if so names the overruling decision and the year. Whole or in part is scored separately (see [Scope](#answer-keys)). No AI judge is involved.
+- For the overruling set, an answer is right if it says rightly whether the decision was overruled, and if so names the overruling decision and the year. Whole or in part is scored separately (see "Scope" under [the answer key](#the-answer-key)). No AI judge is involved.
 - An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong.
 - The model names one overruling case. If several overruled the decision, any of them is right, with its own year. The case is right if its citation is, or if both parties and the year are. A wrong citation beside a right name is counted by the citation check, not here.
 - Where the key is unsure which case did the overruling, only the status is scored.
@@ -672,7 +680,8 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-26, correction.** An independent review of "Check a brief" found one overruled decision that was shown as not overruled, because the official table prints the wrong page for it, and invented names that passed unnoticed when the name was written in short form. Both are fixed, and the build and `measure.mjs` now look for such cases.
 - **2026-12-26, correction.** The source gives 910 rows from before October 1956 a citation in "L. Ed. 2d", a series that did not exist yet. They now have "L. Ed.". In the graph this added 3 links to 307,292 and removed none, and 901 decisions can now be found by that citation.
 - **2026-12-26, correction.** The scoring program wanted "overruled" and "overruled in part" to match exactly, although this document already said that both count as right in the main score. An independent review found the contradiction before any reported run, and the program now follows the document. The trial figures here use the corrected rule.
-@@LOG@@
+- **2026-12-26, change of the instructions.** `answer-2` was written after looking only at the mistakes of the `graph` condition. To make up for it, `text` got a round of its own, `answer-3`. See the choices under [Tools](#tools).
+- **2026-12-26, change.** A list of decisions that was printed to check the lookup named one test case. It said nothing about overruling, but the case moves to development when the key is sealed. The script that checks such texts now stops the command instead of only reporting.
 
 ## Licence, budget and review
 
