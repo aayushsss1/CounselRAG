@@ -256,7 +256,40 @@ Parquet files are the source of truth. The graph loads into [LadybugDB](https://
 
 ### Retrieval
 
-BM25 and vector search, merged by reciprocal rank fusion, then a cross-encoder reranker. Passages follow paragraph breaks, with a target of about 300 tokens. The embedding model and reranker are chosen in step 9 from open-weight models that run on the laptop, by recall at 10 on development questions, and then frozen. This is also the core of the text-only baseline, so it gets the same care as the graph.
+Built, except that the models are not chosen yet and the vectors for the whole collection are not made. `python -m counselrag.retrieve.build` makes the indexes, and one function, `search_passages`, uses them.
+
+**Passages.** There are 494,341, with a median of 1,300 characters, which is about 285 tokens. A cut follows a paragraph if one ends between 600 and 2,000 characters, and otherwise a sentence. 88% of the cuts are at a line break, and 0.4% are inside a sentence, where the text goes on for too long without the end of one. The table holds positions, not text, so a passage is always read from the stored opinion.
+
+**Keyword search** is BM25. A citation counts as one word however it is written, so "347 U. S. 483", "347 US 483" and an old reporter's "6 Wheat. 204" (19 U.S. 204) are all found. The name, year and citations of a decision are indexed with each of its passages, because an opinion rarely names itself.
+
+**Vector search** compares the question with every passage. In a trial with random numbers of the same size that took 20 to 45 milliseconds, so there is no approximate index that could miss some. The model also reads a line with the decision's name, citation, year and opinion type.
+
+**Together.** The two lists are merged by reciprocal rank fusion, and a cross-encoder reranks the best 50. Three rules were added after trying neutral questions (`python -m counselrag.retrieve.check_search`), which are made from the opinions and never ask whether a decision still stands:
+
+- *At most two passages from one decision*, unless there is nothing else. Otherwise a question that names a decision gets only that decision's own passages. With keyword search alone on the whole collection, this raised the share of answers that also show another decision citing it from 46% to 100% (200 questions).
+- *Passages with the citation that was asked for come first.* Without this rule, vector search and reranking lost them in about a quarter of such questions, because they prefer decisions with similar names.
+- *The order of keyword search counts once more after reranking*, because the reranker gives names little weight.
+
+**What the check shows so far.** The share of questions with a right passage among the four returned, for `granite-embedding-small-english-r2` and `ettin-reranker-32m-v1`, with 60 questions of each kind and only 6,222 passages to search:
+
+| | The decision itself | Another decision citing it | The same, given only the name | Exact words | Another opinion in the same case |
+|---|---|---|---|---|---|
+| Keywords | 100% | 100% | 87% | 100% | 72% |
+| Vectors | 100% | 20% | 17% | 70% | 52% |
+| Merged | 100% | 100% | 57% | 95% | 60% |
+| Merged and reranked | 90% | 100% | 82% | 100% | 70% |
+
+**So far the full search is not better than keyword search alone.** These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions. The three rules were chosen on questions of the same kinds, so the table is not a blind test. On the whole collection, keyword search alone reaches 98%, 100%, 68%, 98% and 40% (200 questions of each kind).
+
+The embedding model and reranker are chosen in step 9 from open-weight models that run on the laptop, by recall at 10 on development questions, and then frozen. The candidates are listed in `models.py`, each pinned to a revision, with a permissive licence and no code of its own to run. Speed was measured on 2,000 passages with nothing else on the graphics chip, and without the line about the decision, which adds a little:
+
+| | Licence | Passages a second | Whole collection |
+|---|---|---|---|
+| `granite-embedding-small-english-r2` (48M) | Apache-2.0 | 112 | 1.2 hours, 380 MB |
+| `bekko-embedding-v1-a25m` (123M, 25M of them active) | MIT | 97 | 1.4 hours, 380 MB |
+| `modernbert-embed-base_finetune_512` (149M), trained by the Free Law Project on American opinions | CC0 | 32 | 4.3 hours, 760 MB |
+
+The rerankers are `ettin-reranker-32m-v1` and `ettin-reranker-68m-v1`, both Apache-2.0. This is also the core of the text-only baseline, so it gets the same care as the graph.
 
 ### Tools
 
@@ -265,7 +298,7 @@ Small models write unreliable graph queries, so every model gets the same fixed 
 | Tool | Text search | Flat list | Citations only | Full graph |
 |---|---|---|---|---|
 | `find_case(name_or_citation)`: up to five candidates with name, citation and year | yes | yes | yes | yes |
-| `search_passages(query, case_ids?, before?)` | yes | yes | yes | yes |
+| `search_passages(query, case_ids?, before?)`: `before` leaves out that day too | yes | yes | yes | yes |
 | `overruling_records(case_ids, as_of?)`: links with date, scope and evidence | | yes | | yes |
 | `citing_cases(case_ids, opinion_type?, after?, before?)` | | | yes | yes |
 | `cited_cases(case_ids, opinion_type?)` | | | yes | yes |
