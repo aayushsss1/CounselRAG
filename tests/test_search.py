@@ -1,5 +1,6 @@
 """Text search on a few invented decisions, with stand-ins for the two models."""
 
+import sys
 from datetime import date
 
 import numpy as np
@@ -8,7 +9,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from counselrag.ingest.build import OPINION_SCHEMA
-from counselrag.retrieve import keywords, vectors
+from counselrag.retrieve import check_search, keywords, vectors
 from counselrag.retrieve.keywords import Keywords
 from counselrag.retrieve.search import Rules, Search, merge
 from counselrag.retrieve.store import Passages, write_passages
@@ -216,6 +217,20 @@ def test_the_reranker_can_read_whose_passage_it_is(passages):
 def test_a_question_without_known_words_has_no_keyword_answer(passages):
     alone = Search(passages, Keywords.load(passages))
     assert alone.search_passages("") == alone.search_passages("xyzzy the of") == []
+
+
+def test_keywords_can_be_checked_without_the_model_packages(passages, data, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", None)
+    asked = "check_search --keywords-only --each 5 --rules one --rules no-limit citations-anywhere"
+    monkeypatch.setattr(sys, "argv", [*asked.split(), "--data", str(data)])
+    check_search.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"keywords, {len(passages)} passages"
+    assert [line.split(" itself")[0].strip() for line in lines[1:]] == [
+        "keywords", "one", "no-limit citations-anywhere",
+    ]  # fmt: skip
+    assert all("itself 1.000" in line for line in lines[1:])
 
 
 def test_merging_rewards_agreement():
