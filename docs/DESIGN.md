@@ -403,9 +403,19 @@ Notes such as "overruled by X on date Y" appear on passages in both the flat lis
 
 **Limits, equal for all models:** six tool calls and 6,000 tokens of retrieved text per question. Reasoning tokens are not capped equally, because models use them differently. They are measured and reported.
 
+Choices made when the loop was built (`agent/`):
+
+- 6,000 tokens are counted as 24,000 characters of whatever the tools return, because each model counts tokens in its own way. If an answer would go over that, results are left out from its end and the model is told how many.
+- A call with a mistake in it counts, and the model is told what was wrong. A list with one item may be written without brackets, and empty arguments are ignored, because small models do both.
+- When there is no overruling record, the tool says that the records are incomplete and that the text should be searched too. That is true, and without it the model took an empty record for an answer.
+- Single-shot retrieval gets as many passages as fit into the same 24,000 characters, so it is not held back by reading less.
+- All conditions with tools have the same instructions, word for word. Only the list of tools differs.
+
 ### Answers
 
-The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. Status is one of:
+The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. The answer is always a separate last step in a fixed JSON format, with the explanation first. Models that can think do so before their tool calls but not in this step, because the small model once thought until no room was left for its answer. An answer in the wrong form is not repaired. It counts as "no usable answer" and is reported.
+
+Status is one of:
 
 | Status | Meaning |
 |---|---|
@@ -542,6 +552,8 @@ That is about 4,200 runs for a model that does everything, plus about 1,700 for 
 ### Scoring and statistics
 
 - The main score is exact match on status, overruling case and year. No AI judge is involved.
+- The model names one overruling case. If several overruled the decision, any of them is right, with its own year. The case is right if its citation is, or if both parties and the year are. A wrong citation beside a right name is counted by the citation check, not here.
+- Where the key is unsure which case did the overruling, only the status is scored.
 - Correct, wrong and declined rates are reported separately.
 - The bootstrap interval, which resamples groups, decides H1. McNemar's test on the same questions is reported beside it.
 - With 380 items and 80% power, H1 can detect a difference of about 8 points if the systems disagree on 30% of questions, and about 9 points at 40%. The real disagreement rate comes from development data.

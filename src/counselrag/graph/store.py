@@ -237,9 +237,10 @@ def build(data: Path, out: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path("data"))
-    parser.add_argument("--out", type=Path, default=Path("data/graph") / NAME)
+    parser.add_argument("--out", type=Path, help="in the data folder if left out")
     args = parser.parse_args()
-    print(json.dumps(build(args.data, args.out), indent=2))
+    out = args.out or args.data / "graph" / NAME
+    print(json.dumps(build(args.data, out), indent=2))
 
 
 if __name__ == "__main__":

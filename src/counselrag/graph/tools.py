@@ -96,8 +96,9 @@ class Answer[T]:
 class GraphTools:
     def __init__(self, graph: Graph):
         self._graph = graph
+        self.has_overrulings = graph.has_overrulings
         self._cases = {case.case_id: case for case in graph.cases()}
-        self._names = Names(self._cases.values())
+        self.names = Names(self._cases.values())
 
     def find_case(self, names_or_citations: list[str] | str) -> list[Found]:
         """Up to five candidates for each name or citation, the most likely first."""
@@ -153,7 +154,7 @@ class GraphTools:
         an opinion of 1960 reports an overruling of 1940, the answer for 1950 has it, marked
         ``reported_later``. An overruling after ``as_of`` is left out without a trace.
         """
-        if not self._graph.has_overrulings:
+        if not self.has_overrulings:
             raise RuntimeError("This graph was built without overruling records.")
         last = _day(as_of) or date.max
 
@@ -175,7 +176,7 @@ class GraphTools:
         return self._answers(case_ids, one, _after_the_end(_day(as_of)))
 
     def _find(self, text: str) -> Found:
-        candidates, not_known = self._names.search(text)
+        candidates, not_known = self.names.search(text)
         notes = ["No decision in the collection is known by this citation."] if not_known else []
         same = sum(how == "name" for _, how in candidates)
         if not candidates:
@@ -264,8 +265,13 @@ class GraphTools:
 
 
 def as_json(answers: list[Found] | list[Answer]) -> str:
-    """The answers of one call, in few characters because a model may read only so many. Empty
-    fields are left out, and the name of a case is written once and not again beside its id."""
+    """The answers of one call, as a model reads them."""
+    return compact([asdict(x) for x in answers])
+
+
+def compact(values: list[dict]) -> str:
+    """In few characters, because a model may read only so many. Empty fields are left out, and
+    the name of a case is written once and not again beside its id."""
     named = set()
 
     def short(value):
@@ -280,8 +286,7 @@ def as_json(answers: list[Found] | list[Answer]) -> str:
             named.add(kept.get("case_id"))
         return {k: short(v) for k, v in kept.items()}
 
-    answers = [short(asdict(x)) for x in answers]
-    return json.dumps(answers, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(short(values), ensure_ascii=False, separators=(",", ":"))
 
 
 def _several(values: Iterable[str] | str) -> list[str]:

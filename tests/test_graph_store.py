@@ -6,7 +6,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from counselrag.graph.store import OVERRULINGS, Graph, Link, build
+from counselrag.graph.store import OVERRULINGS, Graph, Link, build, main
 
 # id, name, decided, listed, citations, source row
 CASES = [
@@ -141,3 +141,12 @@ def test_an_impossible_overruling_stops_the_build_and_leaves_the_old_graph(tmp_p
 def test_a_missing_database_says_how_to_make_one(tmp_path):
     with pytest.raises(FileNotFoundError, match="counselrag.graph.store"):
         Graph(tmp_path / "test.lbug")
+
+
+def test_the_file_goes_into_the_data_folder_that_was_named(tmp_path, monkeypatch):
+    """It once went to the current folder, and an old graph stayed in use without a word."""
+    write(tmp_path / "data", [OWN])
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["store", "--data", str(tmp_path / "data")])
+    main()
+    assert (tmp_path / "data" / "graph" / "benchmark.lbug").exists()
