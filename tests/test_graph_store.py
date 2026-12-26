@@ -53,7 +53,8 @@ def write(data, overrulings=None, cases=CASES, opinions=OPINIONS, cites=CITES):
     tables = {
         "graph/cases": [dict(zip(keys, row[:5], strict=True)) for row in cases],
         "graph/cites": [
-            {"opinion_id": o, "cited": c, "times": n, "extractor": "test-1"} for o, c, n in cites
+            {"opinion_id": o, "cited": c, "times": n, "extractor": "test-1", "how": "page and name"}
+            for o, c, n in cites
         ],
         "clean/cases": [
             {"scdb_id": i, "row_id": row, "us_cite": "780 U.S. 3" if i == "d" else None}
@@ -88,10 +89,17 @@ def test_a_graph_has_every_row(tmp_path):
 def test_both_ends_of_a_citation(tmp_path):
     write(tmp_path)
     graph = load(tmp_path)
-    assert graph.citing("b") == [Link("e", "majority", "Psi", 2)]
+    assert graph.citing("b") == [Link("e", "majority", "Psi", 2, "page and name")]
     assert [x.case_id for x in graph.cited("e")] == ["a", "b", "cl:9"]
     assert graph.citing("zz") == graph.cited("zz") == []
     assert {c.case_id: c.times_cited for c in graph.cases()}["a"] == 8
+
+
+def test_an_older_table_does_not_say_how_a_link_was_made(tmp_path):
+    write(tmp_path)
+    path = tmp_path / "graph/cites.parquet"
+    pq.write_table(pq.read_table(path).drop_columns("how"), path)
+    assert load(tmp_path).citing("b") == [Link("e", "majority", "Psi", 2, None)]
 
 
 def test_a_case_has_its_own_citation_first(tmp_path):

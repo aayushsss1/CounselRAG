@@ -44,6 +44,7 @@ class InOpinion:
     type: str
     author: str | None
     times: int  # how often it cites the case
+    how: str | None  # how sure the link is: "page and name" is best, "inside" the weakest
 
 
 @dataclass(frozen=True)
@@ -206,7 +207,9 @@ class GraphTools:
         """One entry for each group of cases that share a text."""
         opinions = defaultdict(list)
         for x in links:
-            opinions[x.case_id].append(InOpinion(_type(x.opinion_type), x.author or None, x.times))
+            opinions[x.case_id].append(
+                InOpinion(_type(x.opinion_type), x.author or None, x.times, x.how)
+            )
         entries = []
         for case_id, *others in groups:
             case, by = self._cases[case_id], opinions[case_id]

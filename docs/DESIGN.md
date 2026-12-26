@@ -177,7 +177,7 @@ Character offsets always refer to the cleaned text we store, which is saved with
 | Edge | Meaning |
 |---|---|
 | `HAS_OPINION`, `HAS_PASSAGE` | Structure |
-| `CITES` (Opinion to CaseNode) | One per cited case, with count and passages |
+| `CITES` (Opinion to CaseNode) | One per cited case, with the count and how the citation was matched. The places in the text stay in the `mentions` table |
 | `OVERRULES` (CaseNode to CaseNode) | One per passage that names both decisions. Scope (whole, part, unclear), evidence passage, which signal it is (the decision's own words or a later opinion), confidence |
 | `DESCRIBED_AS_OVERRULED` (Opinion to CaseNode) | A later opinion says the case was overruled. Same fields, and the overruling case when named. |
 

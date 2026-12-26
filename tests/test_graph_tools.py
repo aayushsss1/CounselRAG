@@ -83,8 +83,8 @@ def test_citing_cases_are_ranked_and_a_shared_text_counts_once(tools):
     [answer] = tools.citing_cases("a")
     assert ids(answer) == ["c", "b", "h", "g", "f", "e"] and answer.total == 6
     assert answer.results[0].reported_with == ["d"]
-    assert [(x.type, x.author, x.times) for x in answer.results[1].opinions] == [
-        ("majority", "Iota", 1), ("dissent", "Chi", 2),
+    assert [(x.type, x.author, x.times, x.how) for x in answer.results[1].opinions] == [
+        ("majority", "Iota", 1, "page and name"), ("dissent", "Chi", 2, "page and name"),
     ]  # fmt: skip
 
 

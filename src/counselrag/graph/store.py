@@ -44,7 +44,7 @@ _TABLES = {
         listed BOOLEAN, citations STRING[], source_row INT64)""",
     "Opinion": "NODE TABLE Opinion(opinion_id STRING PRIMARY KEY, type STRING, author STRING)",
     "HAS_OPINION": "REL TABLE HAS_OPINION(FROM CaseNode TO Opinion, ONE_MANY)",
-    "CITES": "REL TABLE CITES(FROM Opinion TO CaseNode, times INT64, extractor STRING)",
+    "CITES": "REL TABLE CITES(FROM Opinion TO CaseNode, times INT64, how STRING, extractor STRING)",
     "OVERRULES": """REL TABLE OVERRULES(FROM CaseNode TO CaseNode, opinion_id STRING,
         signal STRING, scope STRING, evidence STRING, confidence DOUBLE, extractor STRING)""",
     "DESCRIBED_AS_OVERRULED": """REL TABLE DESCRIBED_AS_OVERRULED(FROM Opinion TO CaseNode,
@@ -65,7 +65,7 @@ _ROWS = {
         from cases left join own on scdb_id = case_id order by case_id""",
     "Opinion": "select opinion_id, type, author from opinions order by opinion_id",
     "HAS_OPINION": "select scdb_id, opinion_id from opinions order by opinion_id",
-    "CITES": "select opinion_id, cited, times, extractor from cites order by opinion_id, cited",
+    "CITES": "select opinion_id, cited, times, how, extractor from cites order by all",
     "OVERRULES": """
         select overruling, overruled, opinion_id,
                if(scdb_id = overruling, 'own words', 'later opinion'),
@@ -110,6 +110,7 @@ class Link:
     opinion_type: str
     author: str
     times: int
+    how: str | None  # how the citation was matched to the case, such as "page and name"
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,7 @@ class Graph:
         """The opinions that cite a case. The other end is the case each belongs to."""
         rows = self._ask(
             """MATCH (:CaseNode {case_id: $id})<-[r:CITES]-(o:Opinion)<-[:HAS_OPINION]-(c:CaseNode)
-               RETURN c.case_id, o.type, o.author, r.times ORDER BY o.opinion_id""",
+               RETURN c.case_id, o.type, o.author, r.times, r.how ORDER BY o.opinion_id""",
             id=case_id,
         )
         return [Link(*row) for row in rows]
@@ -163,7 +164,8 @@ class Graph:
         """What the opinions of a case cite. The other end is the cited case."""
         rows = self._ask(
             """MATCH (:CaseNode {case_id: $id})-[:HAS_OPINION]->(o:Opinion)-[r:CITES]->(c:CaseNode)
-               RETURN c.case_id, o.type, o.author, r.times ORDER BY o.opinion_id, c.case_id""",
+               RETURN c.case_id, o.type, o.author, r.times, r.how
+               ORDER BY o.opinion_id, c.case_id""",
             id=case_id,
         )
         return [Link(*row) for row in rows]
@@ -192,7 +194,10 @@ def _read(data: Path) -> dict[str, pa.Table]:
         db.execute("set enable_progress_bar = false")
         for view, file in (("cases", "graph/cases"), ("cites", "graph/cites"),
                            ("matched", "clean/cases"), ("opinions", "clean/opinions")):  # fmt: skip
-            db.read_parquet(str(data / f"{file}.parquet")).create_view(view)
+            rows = db.read_parquet(str(data / f"{file}.parquet"))
+            if view == "cites" and "how" not in rows.columns:  # an older table
+                rows = rows.project("*, null::varchar as how")
+            rows.create_view(view)
         names = ["CaseNode", "Opinion", "HAS_OPINION", "CITES"]
         if overrulings.exists():
             table = pq.read_table(overrulings, columns=OVERRULINGS.names).cast(OVERRULINGS)
