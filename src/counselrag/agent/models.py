@@ -3,12 +3,18 @@ go through the same loop."""
 
 import json
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
-_URL = "http://localhost:11434/api/chat"
+_URL = "http://localhost:11434/api/"
+_TRIES = 3
+
+
+class NoReply(Exception):
+    """The model gave no reply to this question, also not when it was asked again."""
 
 
 @dataclass(frozen=True)
@@ -41,14 +47,16 @@ class Model(Protocol):
 class Local:
     """A model that runs on this computer through Ollama."""
 
-    def __init__(self, name: str, think: bool = False, window: int = 16384, most: int = 2000):
+    def __init__(self, name: str, think: bool = False, window: int = 32768, most: int = 2000):
         # The usual settings of some models are random, and punish repeating words such as names.
         self._options = {
             "temperature": 0, "seed": 1, "num_ctx": window, "num_predict": most,
             "presence_penalty": 0, "repeat_penalty": 1,
         }  # fmt: skip
         self._name, self._think = name, think
-        self.settings = {"model": name, "think": think, **self._options}
+        # The same name can stand for another file after an update.
+        digest = next((x["digest"] for x in self._get("tags")["models"] if x["name"] == name), "")
+        self.settings = {"model": name, "digest": digest[:12], "think": think, **self._options}
 
     def reply(
         self, messages: Sequence[dict], tools: Sequence[dict] = (), schema: dict | None = None
@@ -63,6 +71,9 @@ class Local:
         start = time.monotonic()
         answer = self._post(body)
         message = answer["message"]
+        used = answer.get("prompt_eval_count", 0) + answer.get("eval_count", 0)
+        if used >= self._options["num_ctx"]:  # the beginning would be cut off without a word
+            raise NoReply(f"{used} tokens do not fit into the window")
         return Reply(
             message.get("content", ""),
             [_call(x["function"]) for x in message.get("tool_calls") or []],
@@ -76,8 +87,18 @@ class Local:
 
     def _post(self, body: dict) -> dict:
         data = json.dumps(body | {"stream": False, "keep_alive": "10m"}).encode()
-        request = urllib.request.Request(_URL, data, {"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=600) as response:
+        request = urllib.request.Request(_URL + "chat", data, {"Content-Type": "application/json"})
+        for left in reversed(range(_TRIES)):
+            try:
+                with urllib.request.urlopen(request, timeout=600) as response:
+                    return json.load(response)
+            except (TimeoutError, urllib.error.HTTPError) as problem:
+                if not left:
+                    raise NoReply(str(problem)) from problem
+        raise AssertionError
+
+    def _get(self, path: str) -> dict:
+        with urllib.request.urlopen(_URL + path, timeout=60) as response:
             return json.load(response)
 
 

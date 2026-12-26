@@ -1,29 +1,35 @@
 """Ask a model benchmark questions: ``python -m counselrag.evals.run --questions FILE ...``.
 
 Every answer is written at once to ``data/runs``, with all that the model read and wrote. A run
-that was stopped goes on where it was, but only with the same model, settings and prompt.
+that was stopped goes on where it was, but only if nothing has changed that could change an answer.
+``counselrag.evals.report`` scores the answers afterwards.
 """
 
 import argparse
+import hashlib
 import json
-from collections import Counter
+import re
 from dataclasses import asdict
 from pathlib import Path
 
 from ..agent import loop
 from ..agent.lookup import lookup
-from ..agent.models import Local
-from ..agent.toolbox import Toolbox
+from ..agent.models import Local, NoReply
+from ..agent.toolbox import CALLS, ROOM, Toolbox, specs
 from ..graph.store import Graph
 from ..graph.tools import GraphTools
 from .questions import INSTRUCTIONS, OUTCOMES
-from .score import Scorer
 
 LOOKUP = "lookup"  # no model
 
 
+def read_lines(file: Path) -> list[dict]:
+    """Not ``splitlines``, which also splits at rare characters inside a text."""
+    return [json.loads(line) for line in file.read_text("utf-8").split("\n") if line]
+
+
 def read_questions(file: Path, test: bool) -> list[dict]:
-    questions = [json.loads(line) for line in file.read_text("utf-8").splitlines()]
+    questions = read_lines(file)
     if not test and any(q["part"] == "test" for q in questions):
         raise SystemExit("These are test questions. They are for the one registered run (--test).")
     return questions
@@ -33,14 +39,33 @@ def finished(file: Path, settings: dict) -> set[str]:
     """The questions that were answered already, with the same settings."""
     if not file.exists():
         return set()
-    lines = file.read_text("utf-8").splitlines(keepends=True)
-    if lines and not lines[-1].endswith("\n"):  # it was stopped in the middle of a line
-        file.write_text("".join(lines[:-1]), "utf-8")
-        lines.pop()
-    records = [json.loads(line) for line in lines]
-    if any(x["settings"] != settings for x in records):
-        raise SystemExit(f"{file} was made with other settings. Move it away or use --out.")
+    text = file.read_text("utf-8")
+    if not text.endswith("\n"):  # it was stopped in the middle of a line
+        file.write_text(text[: text.rfind("\n") + 1], "utf-8")
+    records = read_lines(file)
+    for x in records:
+        if changed := [k for k in settings if x["settings"].get(k) != settings[k]]:
+            raise SystemExit(f"{file} was made with another {changed[0]}. Move it or use --out.")
     return {x["id"] for x in records}
+
+
+def _hash(*parts: bytes | str) -> str:
+    whole = hashlib.sha256()
+    for part in parts:
+        whole.update(part if isinstance(part, bytes) else part.encode())
+    return whole.hexdigest()[:12]
+
+
+def fingerprints(data: Path, questions: Path, condition: str) -> dict[str, str]:
+    """What an answer depends on besides the model: the words, the questions and the data."""
+    words = [INSTRUCTIONS, loop.words(condition), json.dumps(specs(condition)), str((CALLS, ROOM))]
+    found = {"words": _hash(*words), "questions": _hash(questions.read_bytes())}
+    if condition != loop.CLOSED:
+        tables = [data / "graph" / f"{x}.parquet" for x in ("cases", "cites", "overrulings")]
+        found["graph"] = _hash(*(x.read_bytes() for x in tables))
+        indexes = sorted((data / "passages").rglob("made_from.json"))
+        found["search"] = _hash(*(x.read_bytes() for x in indexes))
+    return found
 
 
 def up_to_date(folder: Path) -> Path:
@@ -67,53 +92,47 @@ def main() -> None:
     args = parser.parse_args()
 
     questions = read_questions(args.questions, args.test)[: args.limit]
-    model = Local(args.model, args.think)
+    model = None if args.condition == LOOKUP else Local(args.model, args.think)
     settings = {"condition": args.condition, "prompt": loop.PROMPT}
-    if args.condition != LOOKUP:
-        settings |= model.settings
+    settings |= model.settings if model else {}
+    settings |= fingerprints(args.data, args.questions, args.condition)
     if args.condition != loop.CLOSED:
         settings |= {"embedder": args.embedder, "reranker": args.reranker}
-    name = "" if args.condition == LOOKUP else f"-{args.model.replace(':', '-')}"
+    name = f"-{re.sub(r'[^a-zA-Z0-9.]+', '-', args.model)}{'-think' * args.think}" if model else ""
     folder = args.out or args.data / "runs"
     folder.mkdir(parents=True, exist_ok=True)
-    file = folder / f"{args.questions.stem}-{args.condition}{name}{'-think' * args.think}.jsonl"
+    file = folder / f"{args.questions.stem}-{args.condition}{name}.jsonl"
     done = finished(file, settings)
 
-    graph = GraphTools(Graph(up_to_date(args.data / "graph")))
-    scorer = Scorer(graph.names)
-    search = toolbox = None
+    graph = search = toolbox = None
     if args.condition != loop.CLOSED:
         from ..retrieve.search import Search  # needs PyTorch
 
+        graph = GraphTools(Graph(up_to_date(args.data / "graph")))
         search = Search.open(args.data, args.embedder, args.reranker)
-        if args.condition != LOOKUP:
+        if model:
             toolbox = Toolbox(args.condition, graph, search)
-    results = Counter()
     with file.open("a", encoding="utf-8") as out:
         for question in questions:
             if question["id"] in done:
                 continue
-            if args.condition == LOOKUP:
+            if model is None:
                 run = loop.Run(lookup(question["question"], graph, search))
             else:
                 schema = loop.OVERRULING
                 if question["type"] == "outcome":
                     schema = loop.outcome(sorted(set(OUTCOMES.values())))
-                run = loop.answer(
-                    question["question"], INSTRUCTIONS, args.condition, model, toolbox, schema
-                )
-            score = scorer.score(question, run.answer)
-            texts = [x["found"] for x in run.steps]
-            record = {
-                "id": question["id"], "settings": settings, "score": score,
-                "citations": scorer.check_citations(run.answer, run.case_ids, texts),
-                **asdict(run),
-            }  # fmt: skip
+                try:
+                    run = loop.answer(
+                        question["question"], INSTRUCTIONS, args.condition, model, toolbox, schema
+                    )
+                except NoReply as problem:  # counted as no answer, or it would block the run
+                    run = loop.Run(None, error=str(problem))
+            record = {"id": question["id"], "settings": settings, **asdict(run)}
             out.write(json.dumps(record, ensure_ascii=False) + "\n")
             out.flush()
-            results[score["result"]] += 1
-            print(f"{question['id']}: {score['result']}, {run.calls} calls", flush=True)
-    print(f"{file}: {dict(results)}, {len(done)} were there before")
+            print(f"{question['id']}: {run.calls} calls{run.error and ', no reply'}", flush=True)
+    print(f"{file}: {len(questions)} questions, {len(done)} were there before")
 
 
 if __name__ == "__main__":

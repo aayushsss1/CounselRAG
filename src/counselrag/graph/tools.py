@@ -175,6 +175,10 @@ class GraphTools:
 
         return self._answers(case_ids, one, _after_the_end(_day(as_of)))
 
+    def decided_in(self, year: int) -> list[str]:
+        """The ids of all listed decisions of a year. For the lookup without a model only."""
+        return [i for i, case in self._cases.items() if case.listed and case.decided.year == year]
+
     def _find(self, text: str) -> Found:
         candidates, not_known = self.names.search(text)
         notes = ["No decision in the collection is known by this citation."] if not_known else []

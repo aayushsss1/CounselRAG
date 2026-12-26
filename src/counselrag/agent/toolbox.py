@@ -83,6 +83,19 @@ _TOOLS = {
 }  # fmt: skip
 
 
+def specs(condition: str) -> list[dict]:
+    """What a model is told about the tools of a condition."""
+    return [
+        {
+            "name": name,
+            "description": words,
+            "parameters": {"type": "object", "properties": arguments, "required": needed},
+        }
+        for name, (words, arguments, needed) in _TOOLS.items()
+        if name in CONDITIONS.get(condition, ())
+    ]
+
+
 @dataclass
 class Read:
     """What one question has used and seen so far."""
@@ -103,15 +116,7 @@ class Toolbox:
         self._noted = "overruling_records" in self._names
         if self._noted and not graph.has_overrulings:
             raise ValueError("This graph was built without overruling records.")
-        self.specs = [
-            {
-                "name": name,
-                "description": words,
-                "parameters": {"type": "object", "properties": arguments, "required": needed},
-            }
-            for name, (words, arguments, needed) in _TOOLS.items()
-            if name in self._names
-        ]
+        self.specs = specs(condition)
 
     def call(self, name: str, arguments: dict, read: Read) -> str:
         """The answer to one call. A mistake by the model is explained to it, and counts."""
@@ -121,10 +126,11 @@ class Toolbox:
         if name not in self._names:
             return _error(f"There is no tool {name!r}. The tools are {', '.join(self._names)}.")
         try:
-            values = getattr(self, f"_{name}")(**_checked(name, arguments))
-        except (TypeError, ValueError) as problem:
+            checked = _checked(name, arguments)
+        except ValueError as problem:
             return _error(str(problem))
-        return self._give(values, read)
+        # From here on an error is one of the program, and must not pass for one of the model.
+        return self._give(getattr(self, f"_{name}")(**checked), read)
 
     def passages(self, question: str, read: Read) -> str:
         """The best passages for a question, as many as may be read: retrieval in a single shot."""
@@ -188,6 +194,16 @@ class Toolbox:
         return text
 
 
+def _several(value) -> list[str]:
+    """A list, one item without brackets, or a list written as text: '["a", "b"]'."""
+    if isinstance(value, str) and value.lstrip().startswith("["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    return [str(x) for x in (value if isinstance(value, list) else [value])]
+
+
 def _results(value: dict) -> list:
     return value.get("results") or value.get("candidates") or []
 
@@ -209,7 +225,9 @@ def _checked(name: str, arguments: dict) -> dict:
     for key, value in given.items():
         kind = known[key]
         if kind["type"] == "array":
-            checked[key] = [str(x) for x in (value if isinstance(value, list) else [value])]
+            checked[key] = _several(value)
+        elif "enum" in kind and value not in kind["enum"]:
+            raise ValueError(f"{key} must be one of {', '.join(kind['enum'])}.")
         elif "written as" in kind.get("description", ""):
             try:
                 checked[key] = date.fromisoformat(str(value))

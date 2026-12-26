@@ -422,12 +422,16 @@ Notes such as "overruled by X on date Y" appear on passages in both the flat lis
 
 Choices made when the loop was built (`agent/`):
 
-- 6,000 tokens are counted as 24,000 characters of whatever the tools return, because each model counts tokens in its own way. If an answer would go over that, results are left out from its end and the model is told how many.
+- 6,000 tokens are counted as 24,000 characters of whatever the tools return, because each model counts tokens in its own way. Case lists hold more tokens per character than prose (about 2.5 characters a token against 3.8), so the tokens of the longest prompt are reported too. If an answer would go over the limit, results are left out from its end and the model is told how many.
 - A call with a mistake in it counts, and the model is told what was wrong. A list with one item may be written without brackets, and empty arguments are ignored, because small models do both.
 - When there is no overruling record, the tool says that the records are incomplete and that the text should be searched too. That is true, and without it the model took an empty record for an answer.
 - Single-shot retrieval gets as many passages as fit into the same 24,000 characters, so it is not held back by reading less.
-- All conditions with tools have the same instructions, word for word. Only the list of tools differs.
-- The instructions were changed after a first trial with 40 development questions (`answer-1`). The model named the right decision and year in all 12 cases that it found, but wrongly called 6 of them "in part", because opinions seldom say how much was overruled. It also stopped at an empty record without searching the text. `answer-2` settles the unclear case and asks for a search of the text before the model says that nothing was overruled. Both changes apply to every condition.
+- All conditions with tools have the same instructions, word for word. What differs is the list of tools and what they return: only `list` and `graph` have the notes about overrulings on passages and the advice about incomplete records. The closed-book and single-shot conditions share every sentence that is not about tools, and get the same free turn before the answer, so a model that can think may do so in every condition.
+- Notes and passages can show overrulings from after the date in a question, always with their dates. Text search returns later opinions too, so no condition is spared this.
+- An error in the program stops the run. Only mistakes in the model's own calls are reported to the model. If the model server fails three times on a question, that counts as no usable answer.
+- Each answer is stored with a hash of the instructions, tool descriptions, limits, questions, graph and search index, and with the version of the model file. A stopped run goes on only if all of them are the same.
+- The lookup without a model knows how the questions are worded. It uses the name together with the citation, and searches a judge's note only among the decisions of the year that the question gives. The first version ignored the name and the year, and would have made language models look more useful than they are.
+@@TUNING@@
 
 ### Answers
 
@@ -450,7 +454,7 @@ Every model gets these definitions in the same words. They are fixed and publish
 - **Frontier:** Claude Opus 5.6, with the effort level reported and a small effort sweep on development questions.
 - **Reading model for the graph:** Qwen3.5 4B also finds what "it" and "they" refer to when the graph is built (see "Finding overruling links"). Every system that uses the graph gets the same links.
 - **Historical baseline:** the original fine-tuned Gemma 2B, on development questions only.
-- **Tuning effort:** each model gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged.
+- **Tuning effort:** each model and each main condition (`text` and `graph`) gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged. A change made because of one condition's mistakes applies to all.
 
 **Training data never contains Claude output.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. If fine-tuning happens, correct tool paths come from running queries on the graph, and any reasoning text comes from an openly licensed model. Training examples cover every condition equally, so tuning does not favour the graph, and H1 is also reported for the untuned model.
 
@@ -569,7 +573,8 @@ That is about 4,200 runs for a model that does everything, plus about 1,700 for 
 
 ### Scoring and statistics
 
-- The main score is exact match on status, overruling case and year. No AI judge is involved.
+- For the overruling set, an answer is right if it says rightly whether the decision was overruled, and if so names the overruling decision and the year. Whole or in part is scored separately (see [Scope](#answer-keys)). No AI judge is involved.
+- An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong.
 - The model names one overruling case. If several overruled the decision, any of them is right, with its own year. The case is right if its citation is, or if both parties and the year are. A wrong citation beside a right name is counted by the citation check, not here.
 - Where the key is unsure which case did the overruling, only the status is scored.
 - Correct, wrong and declined rates are reported separately.
@@ -666,6 +671,8 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-25, change.** One example that was read to improve the rules named a test case, so that case moved to development. Since then the program hides such passages, and a script checks every text that was read. The script names the sealed files, so it is kept beside the key and not in this repository.
 - **2026-12-26, correction.** An independent review of "Check a brief" found one overruled decision that was shown as not overruled, because the official table prints the wrong page for it, and invented names that passed unnoticed when the name was written in short form. Both are fixed, and the build and `measure.mjs` now look for such cases.
 - **2026-12-26, correction.** The source gives 910 rows from before October 1956 a citation in "L. Ed. 2d", a series that did not exist yet. They now have "L. Ed.". In the graph this added 3 links to 307,292 and removed none, and 901 decisions can now be found by that citation.
+- **2026-12-26, correction.** The scoring program wanted "overruled" and "overruled in part" to match exactly, although this document already said that both count as right in the main score. An independent review found the contradiction before any reported run, and the program now follows the document. The trial figures here use the corrected rule.
+@@LOG@@
 
 ## Licence, budget and review
 

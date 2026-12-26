@@ -131,14 +131,15 @@ How well it works is measured in [the design](docs/DESIGN.md#demo). `web/data/ov
 
 ### Asking a model
 
-With [Ollama](https://ollama.com) running and a model in it, such as `ollama pull qwen3.5:4b`, this answers a file of questions with the graph tools and scores the answers:
+With [Ollama](https://ollama.com) running and a model in it, such as `ollama pull qwen3.5:4b`, this answers a file of questions with the graph tools, and then scores the answers:
 
 ```bash
 pip install -e ".[search]"
 python -m counselrag.evals.run --questions QUESTIONS.jsonl --condition graph --model qwen3.5:4b
+python -m counselrag.evals.report --questions QUESTIONS.jsonl data/runs/*.jsonl
 ```
 
-Other conditions are `closed`, `single`, `text`, `list`, `citations` and `lookup`, explained in [the design](docs/DESIGN.md#conditions). The question files are written once the answer key is sealed.
+Other conditions are `closed`, `single`, `text`, `list`, `citations` and `lookup`, explained in [the design](docs/DESIGN.md#conditions). Given several runs, the report also compares them. The question files are written once the answer key is sealed.
 
 ### Building the benchmark
 

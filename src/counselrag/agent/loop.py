@@ -1,7 +1,7 @@
 """One question, one condition, one model: ask, let it use its tools, and take its answer.
 
-The loop is the same for every model and every condition with tools. The answer is always a
-separate last step in a fixed format, so that no model gains by being better at formatting.
+The loop is the same for every model and every condition. The answer is always a separate last step
+in a fixed format, so that no model gains by being better at formatting.
 """
 
 import json
@@ -10,25 +10,28 @@ from dataclasses import asdict, dataclass, field
 from .models import Model, Reply
 from .toolbox import CALLS, CONDITIONS, Read, Toolbox
 
-PROMPT = "answer-2"  # stored with every run; raise it when any words below change
+PROMPT = "answer-3"  # stored with every run; raise it when any words below change
 CLOSED, SINGLE = "closed", "single"  # nothing to read, and one search made for the model
 ALL = (CLOSED, SINGLE, *CONDITIONS)
 
-_ROLE = "You answer questions about decisions of the United States Supreme Court."
+_ROLE = """\
+You answer questions about decisions of the United States Supreme Court. A decision may have been \
+overruled by a later one, so always check for that. A later decision that only cites, limits or \
+criticizes a decision does not overrule it. Opinions often report in passing that another decision \
+overruled a case: then name the decision that did it, and not the one that reports it."""
+_COPY = "Copy names, citations and years exactly as they stand in what you read."
 _HOW = {
     CLOSED: "You cannot look anything up here. Answer from what you know about the decisions in "
     "the collection.",
     SINGLE: "Below the question are passages from the collection that a search found. You cannot "
-    "search again. A decision may have been overruled by a later one, so look for passages of "
-    "later decisions that say so.",
+    f"search again. {_COPY}",
 }
 _WITH_TOOLS = f"""\
 Look things up with the tools before you answer. You may make {CALLS} calls, and an answer that \
-is not in what you read counts as a guess. A decision may have been overruled by a later one, so \
-always check for that. A later decision that only cites, limits or criticizes a decision does not \
-overrule it. Before you say that nothing overruled a decision, search the text of the opinions for \
-its name together with "overruled". When you have found enough, stop calling tools and say what \
-you found."""
+is not in what you read counts as a guess. Before you say that nothing overruled a decision, \
+search the text of the opinions for its name together with "overruled". When you have found \
+enough, stop calling tools and say what you found. {_COPY}"""
+_RULES = "<rules>"
 _FINAL = "Now give your final answer in the requested format."
 
 _CITED = {
@@ -73,6 +76,12 @@ class Run:
     characters: int = 0  # what it was given to read
     case_ids: list[str] = field(default_factory=list)
     replies: list[dict] = field(default_factory=list)  # tokens and seconds of every step
+    error: str = ""  # why the model gave no reply at all
+
+
+def words(condition: str) -> str:
+    """The instructions of a condition, with a mark where the published rules go."""
+    return f"{_ROLE}\n\n{_RULES}\n\n{_HOW.get(condition, _WITH_TOOLS)}"
 
 
 def answer(
@@ -92,16 +101,17 @@ def answer(
         found = toolbox.passages(question, read)
         run.steps.append({"tool": SINGLE, "arguments": {}, "found": found})
         asked += f"\n\nPassages:\n{found}"
-    how = _HOW.get(condition, _WITH_TOOLS)
     messages = [
-        {"role": "system", "content": f"{_ROLE}\n\n{rules.strip()}\n\n{how}"},
+        {"role": "system", "content": words(condition).replace(_RULES, rules.strip())},
         {"role": "user", "content": asked},
     ]
-    while condition in CONDITIONS and not read.done:
-        reply = model.reply(messages, toolbox.specs)
+    # Every condition ends with a turn without calls, so that all of them can think things over.
+    while True:
+        tools = toolbox.specs if condition in CONDITIONS and not read.done else ()
+        reply = model.reply(messages, tools)
         _count(run, reply)
         messages.append(reply.message)
-        if not reply.calls:
+        if not tools or not reply.calls:
             break
         for call in reply.calls:
             found = toolbox.call(call.name, call.arguments, read)
@@ -130,5 +140,13 @@ def _parsed(text: str, schema: dict) -> dict | None:
         return None
     if not isinstance(found, dict) or not found.keys() >= set(schema["required"]):
         return None
-    chosen = [k for k, v in schema["properties"].items() if "enum" in v]
-    return found if all(found[k] in schema["properties"][k]["enum"] for k in chosen) else None
+    return found if all(_fits(found[k], v) for k, v in schema["properties"].items()) else None
+
+
+def _fits(value, wanted: dict) -> bool:
+    if "enum" in wanted:
+        return value in wanted["enum"]
+    kinds = {"string": str, "integer": int, "null": type(None), "array": list}
+    allowed = [wanted["type"]] if isinstance(wanted["type"], str) else wanted["type"]
+    right = isinstance(value, tuple(kinds[x] for x in allowed)) and not isinstance(value, bool)
+    return right and (not isinstance(value, list) or all(isinstance(x, str) for x in value))

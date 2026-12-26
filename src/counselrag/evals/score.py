@@ -1,24 +1,30 @@
 """Score the answers to benchmark questions. The rules are fixed, and no model judges anything.
 
-An answer about overruling is right if the status, the overruling decision and its year are all
-right. If several decisions overruled the case, any one of them will do, because the question
-asks for one. The decision is right if its citation is, or if both parties and the year are. A
-wrong citation beside the right name is caught by ``check_citations`` instead.
+An answer about overruling is right if it says rightly whether the case was overruled, and if so by
+which decision and in what year. Whether all of the case was overruled or only a part is scored
+apart from that, because the official table is not reliable there. If several decisions overruled
+the case, any one of them will do, because the question asks for one.
+
+The decision is right if its citation is. Without a citation that we know, both parties and the
+year must fit. An answer that lists several decisions, or that says "not overruled" and still names
+a decision that did it, is wrong.
 """
 
 import random
+import re
 from collections import defaultdict
 from collections.abc import Iterable
 from math import comb
 from statistics import mean
 
 from ..graph.names import Names
-from ..ingest.match import same_name
 from ..retrieve.words import citations
 
 RIGHT, WRONG, DECLINED, NONE = "right", "wrong", "declined", "no usable answer"
 UNKNOWN = "cannot_determine"
 OVERRULED = ("overruled", "overruled_in_part")
+_SAME = ("name", "name, parties swapped", "citation and name")
+_WRITTEN = re.compile(r"(\d+)(us|sct|led2d|led)(\d+)")
 
 
 class Scorer:
@@ -35,19 +41,18 @@ class Scorer:
             right = given == wanted["outcome"]
             return {"result": RIGHT if right else DECLINED if given == UNKNOWN else WRONG}
         given, status = answer.get("status"), wanted["status"]
-        parts = {
-            "status": given == status,
-            "overruled_or_not": (given in OVERRULED) == (status in OVERRULED)
-            and (given == UNKNOWN) == (status == UNKNOWN),
-        }
-        right = parts["status"]
-        if status in OVERRULED and not question.get("overruler_unsure"):
-            by = list(zip(wanted["by"], wanted["years"], strict=True))
-            same = [year for cite, year in by if self._same(answer, cite, year)]
-            parts["case"] = bool(same)
-            parts["year"] = answer.get("year") in (same or wanted["years"])
-            right = all(parts[x] for x in ("status", "case", "year"))
-        if right:
+        names_one = bool(answer.get("overruled_by") or answer.get("overruled_by_citation"))
+        parts = {"scope": given == status}
+        if status in OVERRULED:
+            parts["overruled_or_not"] = given in OVERRULED
+            if not question.get("overruler_unsure"):
+                by = list(zip(wanted["by"], wanted["years"], strict=True))
+                same = [year for cite, year in by if self._same(answer, cite, year)]
+                parts["case"] = bool(same)
+                parts["year"] = answer.get("year") in (same or wanted["years"])
+        else:
+            parts["overruled_or_not"] = given == status and not names_one
+        if all(ok for part, ok in parts.items() if part != "scope"):
             return {"result": RIGHT, **parts}
         return {"result": DECLINED if given == UNKNOWN else WRONG, **parts}
 
@@ -66,19 +71,26 @@ class Scorer:
         return found
 
     def _cited(self, text: str) -> set[str]:
-        candidates, _ = self._names.search(text)
-        fits = ("citation", "citation and name", "citation and one party")
-        return {case.case_id for case, how in candidates if how in fits}
+        """The decisions that a citation in a text leads to."""
+        return {case.case_id for case, how in self._names.search(text)[0] if "citation" in how}
 
     def _same(self, answer: dict, cite: str, year: int) -> bool:
-        given = answer.get("overruled_by_citation") or ""
-        ids = self._cited(cite)
-        if given and (citations(given) & citations(cite) or self._cited(given) & ids):
-            return True
         name = answer.get("overruled_by") or ""
-        known = [case.name for case, _ in self._names.search(cite)[0] if case.case_id in ids]
-        same = any(same_name(name, x) == "both" for x in known)
-        return bool(name) and same and answer.get("year") == year
+        given = citations(answer.get("overruled_by_citation") or "") or citations(name)
+        wanted = {case.case_id: case for case, _ in self._names.search(cite)[0]}
+        right = citations(cite) | {
+            x.replace(" ", "").lower() for case in wanted.values() for x in case.citations
+        }
+        others = [self._cited(_WRITTEN.sub(r"\1 \2 \3", x)) for x in given - right]
+        if any(ids - wanted.keys() for ids in others):
+            return False
+        if given & right:
+            return True
+        name = re.sub(r"\bU\. ?S\.(?= v\.|$)", "United States", name)
+        named = (
+            {x.case_id for x, how in self._names.search(name)[0] if how in _SAME} if name else ()
+        )
+        return answer.get("year") == year and bool(wanted.keys() & set(named))
 
 
 def rate(scores: Iterable[dict]) -> dict[str, float]:

@@ -8,7 +8,7 @@ from test_graph_store import LATER, OWN, load, write
 
 from counselrag.agent import loop
 from counselrag.agent.lookup import lookup
-from counselrag.agent.models import Call, Local, Reply
+from counselrag.agent.models import Call, Local, NoReply, Reply
 from counselrag.agent.toolbox import CALLS, CONDITIONS, ROOM, Read, Toolbox
 from counselrag.graph.tools import GraphTools
 from counselrag.retrieve.search import Found
@@ -18,6 +18,9 @@ ANSWER = {
     "overruled_by_citation": "790 U.S. 5", "year": 1930, "citations": ["790 U.S. 5"],
 }  # fmt: skip
 QUESTION = "As of July 31, 2020: Has the Court overruled Alpha v. Beta, 763 U.S. 537 (1900)?"
+
+
+MODELS = {"models": [{"name": "small", "digest": "0123456789abcdef"}]}
 
 
 class Script:
@@ -93,7 +96,8 @@ def test_six_calls_and_no_more(graph):
     run = ask(Script([call] * 4, [call] * 4, [call]), graph)
     assert run.calls == CALLS and len(run.steps) == 8
     assert "No tool calls are left" in run.steps[-1]["found"]
-    assert len(run.replies) == 3  # two turns and the answer
+    assert len(run.replies) == 4  # two turns, one without tools, and the answer
+    assert run.calls == CALLS
 
 
 def test_nobody_reads_more_than_the_limit(graph):
@@ -128,7 +132,10 @@ def test_arguments_that_small_models_get_nearly_right(graph):
     box = Toolbox("text", graph, search)
     box.call("search_passages", {"query": "x", "case_ids": "a", "before": "1950-01-01"}, Read())
     box.call("search_passages", {"query": "x", "case_ids": [], "before": ""}, Read())
-    assert search.asked == [("x", ["a"], date(1950, 1, 1)), ("x", None, None)]
+    box.call("search_passages", {"query": "x", "case_ids": '["a", "b"]'}, Read())
+    assert search.asked == [
+        ("x", ["a"], date(1950, 1, 1)), ("x", None, None), ("x", ["a", "b"], None)
+    ]  # fmt: skip
 
 
 def test_only_conditions_with_records_have_notes_on_passages(graph):
@@ -147,7 +154,9 @@ def test_an_empty_record_does_not_pass_for_an_answer(graph):
 def test_without_tools(graph):
     model = Script()
     run = loop.answer(QUESTION, "The rules.", "closed", model)
-    assert run.answer == ANSWER and run.calls == run.characters == 0 and len(model.seen) == 1
+    assert run.answer == ANSWER and run.calls == run.characters == 0
+    # A turn to think, as in the conditions with tools, and then the answer.
+    assert [schema for *_, schema in model.seen] == [None, loop.OVERRULING]
     run = ask(model, graph, "single", Search(length=1500))
     assert 0 < run.characters <= ROOM and run.calls == 0 and run.case_ids == ["a"]
     assert "Passages:" in model.seen[-1][0][1]["content"]
@@ -155,7 +164,14 @@ def test_without_tools(graph):
         loop.answer(QUESTION, "", "graph", model)
 
 
-@pytest.mark.parametrize("text", ["", "{", "[]", '{"status": "overruled"}', {"status": "maybe"}])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "", "{", "[]", '{"status": "overruled"}', {"status": "maybe"}, {"citations": None},
+        {"citations": [1]}, {"overruled_by_citation": ["790 U.S. 5"]}, {"year": "1930"},
+        {"year": True},
+    ],
+)  # fmt: skip
 def test_an_answer_in_the_wrong_form_is_no_answer(graph, text):
     answer = ANSWER | text if isinstance(text, dict) else text
     assert ask(Script(answer=answer), graph).answer is None
@@ -173,6 +189,7 @@ def test_the_local_model_does_not_think_before_its_final_answer(monkeypatch):
         }  # fmt: skip
 
     monkeypatch.setattr(Local, "_post", post)
+    monkeypatch.setattr(Local, "_get", lambda self, path: MODELS)
     model = Local("small", think=True)
     reply = model.reply([{"role": "user", "content": "x"}], [{"name": "find_case"}])
     assert reply.calls == [Call("find_case", {"names_or_citations": ["x"]})]
@@ -180,6 +197,23 @@ def test_the_local_model_does_not_think_before_its_final_answer(monkeypatch):
     model.reply([], schema={"type": "object"})
     assert [x["think"] for x in sent] == [True, False]
     assert "tools" in sent[0] and sent[1]["format"] == {"type": "object"}
+    assert model.settings["digest"] == "0123456789ab"
+    with pytest.raises(NoReply, match="do not fit into the window"):
+        Local("small", window=12).reply([])
+
+
+def test_a_model_that_fails_is_asked_again_and_then_given_up(monkeypatch):
+    asked = []
+
+    def fail(request, timeout):
+        asked.append(request)
+        raise TimeoutError("too slow")
+
+    monkeypatch.setattr(Local, "_get", lambda self, path: MODELS)
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    with pytest.raises(NoReply, match="too slow"):
+        Local("small").reply([])
+    assert len(asked) == 3
 
 
 def test_the_lookup_without_a_model(graph):
@@ -190,6 +224,32 @@ def test_the_lookup_without_a_model(graph):
     assert status(QUESTION) == ("overruled_in_part", "790 U.S. 5", 1930)
     assert status(QUESTION.replace("2020", "1925")) == ("no_overruling_found", None, None)
     assert status(QUESTION.replace("2020", "2024")) == ("cannot_determine", None, None)
-    assert status(QUESTION.replace("763 U.S. 537", "763 U.S. 9"))[0] == "cannot_determine"
-    described = 'As of July 31, 2020: Has the Court overruled a decision summed up as "x"?'
-    assert status(described)[0] == "overruled_in_part"
+    # An invented case: neither the page nor the two names together are known.
+    invented = QUESTION.replace("Alpha v. Beta, 763 U.S. 537", "Alpha v. Sigma, 763 U.S. 9")
+    assert status(invented)[0] == "cannot_determine"
+    premise = (
+        "As of July 31, 2020: Gamma v. Delta Co., 770 U.S. 10 (1910), overruled "
+        "Alpha v. Beta, 763 U.S. 537 (1900). Is that correct?"
+    )
+    assert status(premise) == ("overruled_in_part", "790 U.S. 5", 1930)
+    parallel = QUESTION.replace("763 U.S. 537", "716 S. Ct. 1138")
+    assert status(parallel) == ("overruled_in_part", "790 U.S. 5", 1930)
+
+
+def test_the_lookup_searches_a_note_among_the_decisions_of_its_year(graph):
+    search = Search()
+    question = (
+        "As of July 31, 2020: Has the U.S. Supreme Court overruled a decision of 1900 that a "
+        'judge summed up as "holding that iota is fine", in whole or in part?'
+    )
+    assert lookup(question, graph, search)["status"] == "overruled_in_part"
+    assert search.asked == [("holding that iota is fine", ["a"], None)]
+
+
+def test_errors_of_the_program_are_not_shown_to_the_model(graph):
+    class Broken(Search):
+        def search_passages(self, *_, **__):
+            raise ValueError("shapes not aligned")
+
+    with pytest.raises(ValueError, match="shapes"):
+        Toolbox("text", graph, Broken()).call("search_passages", {"query": "x"}, Read())
