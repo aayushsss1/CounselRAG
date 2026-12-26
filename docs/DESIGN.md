@@ -310,7 +310,7 @@ Parquet files are the source of truth. The graph loads into [LadybugDB](https://
 
 ### Retrieval
 
-Built, except that the models are not chosen yet and the vectors for the whole collection are not made. `python -m counselrag.retrieve.build` makes the indexes, and one function, `search_passages`, uses them.
+Built, except that the models are not chosen yet. The vectors for the whole collection are made with the first candidate, `granite-small`. `python -m counselrag.retrieve.build` makes the indexes, and one function, `search_passages`, uses them.
 
 **Passages.** There are 494,341, with a median of 1,300 characters, which is about 285 tokens. A cut follows a paragraph if one ends between 600 and 2,000 characters, and otherwise a sentence. 88% of the cuts are at a line break, and 0.4% are inside a sentence, where the text goes on for too long without the end of one. The table holds positions, not text, so a passage is always read from the stored opinion.
 
@@ -357,7 +357,24 @@ Built, except that the models are not chosen yet and the vectors for the whole c
 | `reranker-alone heading` | 100% | 100% | 1.42 | 67% | 100% | 77% | 67% |
 | `citations-anywhere` | 83% | 80% | 1.15 | 73% | 100% | 58% | 67% |
 
-**So far the full search is not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. One variant, `reranker-alone heading`, is ahead of keywords on one kind, name and words, with 77% against 65%. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
+**All parts, on the whole collection** of 494,341 passages, with 100 questions of each kind and the same two models:
+
+`check_search --model granite-small --reranker ettin-32m --each 100 --rules heading --rules one --rules reranker-alone --rules citations-anywhere`
+
+| | Itself | Citing | Decisions | Name only | Exact words | Name and words | Same case |
+|---|---|---|---|---|---|---|---|
+| Keywords | 93% | 100% | 2.07 | 64% | 98% | 64% | 37% |
+| Vectors | 98% | 25% | 0.29 | 18% | 34% | 26% | 25% |
+| Merged | 94% | 100% | 2.09 | 54% | 84% | 42% | 31% |
+| **Merged and reranked, the full search** | 58% | 100% | 2.95 | 72% | 97% | 54% | 33% |
+| `heading` | 100% | 100% | 1.97 | 58% | 97% | 63% | 32% |
+| `one` | 61% | 100% | 3.33 | 74% | 91% | 44% | 36% |
+| `reranker-alone` | 29% | 100% | 3.30 | 83% | 97% | 44% | 35% |
+| `citations-anywhere` | 51% | 96% | 2.60 | 72% | 97% | 54% | 34% |
+
+With 100 questions, a difference of less than about 12 points can be chance. The whole collection shows something that the sample hid: when a question gives a decision's name and citation, the full search returns a passage of that decision in only 58% of cases, because passages that cite it take the places. If the reranker also reads the heading, that is 100%, but the answers then show fewer of the decisions that cite it (1.97 against 2.95), and those are the ones that say whether it was overruled. Development questions decide which matters more.
+
+**On the sample, the full search was not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. One variant, `reranker-alone heading`, is ahead of keywords on one kind, name and words, with 77% against 65%. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
 
 What the tables say about the rules:
 
