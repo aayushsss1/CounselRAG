@@ -35,9 +35,9 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Supreme Court data pipeline | Done |
 | Answer key: every label read by at least two AI readers, now with the owner for review | In progress |
 | Test questions: templates written, waiting for the sealed answer key | In progress |
-| Citations between decisions, found and matched | In review |
+| Citations between decisions, found and matched | Done |
 | Overruling extraction | Planned |
-| Graph and tools | Planned |
+| Graph database and lookup tools | Done, waiting for the overruling links |
 | "Check a brief" demo, in the browser | Planned |
 | Benchmark and results | Planned |
 
@@ -79,6 +79,12 @@ python -m counselrag.graph.build
 ```
 
 This finds the citations in every opinion, decides which decision each one means, and writes the links to `data/graph`. It takes several minutes. After a change to the matching rules, `--relink` repeats only the second half.
+
+```bash
+python -m counselrag.graph.store
+```
+
+This loads everything into a graph database, `data/graph/benchmark.lbug`, in under a second.
 
 ### Building the benchmark
 

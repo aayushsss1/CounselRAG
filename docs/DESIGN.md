@@ -252,7 +252,7 @@ Every link in the product graph shows its evidence.
 
 ### Storage
 
-Parquet files are the source of truth. The graph loads into [LadybugDB](https://github.com/LadybugDB/ladybug) 0.24.1, pinned: the MIT-licensed fork of the archived Kuzu project, which runs inside the application and speaks Cypher. The real tables (31,260 cases, 41,809 opinions, 307,897 citation edges) load in 0.6 seconds and take 19.5 MB, before any overruling links. The fork is young, so all access goes through one small interface that DuckDB could back instead.
+Parquet files are the source of truth. The graph loads into [LadybugDB](https://github.com/LadybugDB/ladybug) 0.24.1, pinned: the MIT-licensed fork of the archived Kuzu project, which runs inside the application and speaks Cypher. The real tables (30,766 cases, 41,809 opinions, 307,292 citation edges) load in under a second and take 20 MB, before any overruling links. The fork is young, so all access goes through one small interface that DuckDB could back instead.
 
 ### Retrieval
 
