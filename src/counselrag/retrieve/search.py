@@ -68,7 +68,7 @@ class Search:
         self,
         query: str,
         case_ids: Collection[str] | None = None,
-        before: date | str | None = None,
+        before: date | str | int | None = None,
     ) -> list[Found]:
         """At most four passages, the best first.
 

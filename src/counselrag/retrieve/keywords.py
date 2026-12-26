@@ -4,13 +4,16 @@ import bm25s
 import numpy as np
 
 from .store import Passages
-from .words import words
+from .words import WORDS_VERSION, citations, words
 
 
 def build(passages: Passages) -> None:
-    """Index every passage together with the name and citations of its own decision."""
+    """Index every passage together with the name, year and citations of its own decision."""
     about = {
-        case_id: words(" ".join([case.name, *case.citations]))
+        case_id: [
+            *words(f"{case.name} {case.decided.year}"),
+            *sorted(citations(" ; ".join(case.citations))),
+        ]
         for case_id, case in passages.cases.items()
     }
     numbers: dict[str, int] = {}
@@ -24,7 +27,7 @@ def build(passages: Passages) -> None:
     index.index((contents, numbers), show_progress=False)
     folder = passages.folder / "keywords"
     index.save(folder, show_progress=False)
-    passages.sign(folder)
+    passages.sign(folder, words=WORDS_VERSION)
 
 
 class Keywords:
@@ -35,7 +38,7 @@ class Keywords:
     def load(cls, passages: Passages) -> "Keywords":
         """The index stays on disk. Only the parts that a search needs are read."""
         folder = passages.folder / "keywords"
-        passages.check(folder)
+        passages.check(folder, words=WORDS_VERSION)
         return cls(bm25s.BM25.load(folder, mmap=True, show_progress=False))
 
     def search(self, query: str, allowed: np.ndarray, n: int) -> np.ndarray:

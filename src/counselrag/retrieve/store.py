@@ -111,13 +111,13 @@ class Passages:
     def __len__(self) -> int:
         return len(self.ids)
 
-    def sign(self, index: Path, **settings: str) -> None:
+    def sign(self, index: Path, **settings: str | int) -> None:
         """Note what an index was made from. With another table, or other settings, it would
         point at the wrong passages without any error."""
         made_from = {"passages": self._fingerprint, **settings}
         (index / "made_from.json").write_text(json.dumps(made_from, indent=2), "utf-8")
 
-    def check(self, index: Path, **settings: str) -> None:
+    def check(self, index: Path, **settings: str | int) -> None:
         note = index / "made_from.json"
         if not note.exists():
             raise FileNotFoundError(f"There is no index in {index}. Build it first.")
@@ -125,17 +125,18 @@ class Passages:
             raise ValueError(f"{index} was made from other passages or settings. Delete it.")
 
     def allowed(
-        self, case_ids: Collection[str] | None = None, before: date | str | None = None
+        self, case_ids: Collection[str] | None = None, before: date | str | int | None = None
     ) -> np.ndarray:
         """Which passages a search may return: true or false for every row.
 
-        ``before`` leaves out decisions of that same day too. A year alone means its first day.
+        ``before`` leaves out decisions of that same day too. A year alone means its first day,
+        also as a number, which would otherwise be read as a count of days.
         """
         rows = np.ones(len(self), bool)
         if case_ids is not None:
             rows &= np.isin(self._case, [self._number.get(case_id, -1) for case_id in case_ids])
         if before is not None:
-            rows &= self._decided < np.datetime64(before, "D")
+            rows &= self._decided < np.datetime64(str(before), "D")
         return rows
 
     def texts(self, rows: Sequence[int]) -> list[str]:

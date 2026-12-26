@@ -123,7 +123,7 @@ def test_case_ids_keep_to_those_decisions(search):
     assert search.search_passages("licence for a ferry", case_ids=["unheard of"]) == []
 
 
-@pytest.mark.parametrize("before", [date(1970, 5, 1), "1970-05-01", "1970"])
+@pytest.mark.parametrize("before", [date(1970, 5, 1), "1970-05-01", "1970", 1970])
 def test_before_never_lets_a_later_decision_through(search, before):
     for query in ("Zeta v. Eta, 704 U.S. 40", "Delta v. Epsilon", "ferry", "permit for ships"):
         found = search.search_passages(query, before=before)

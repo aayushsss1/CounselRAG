@@ -12,7 +12,9 @@ from functools import cache
 import Stemmer
 
 from ..graph.cases import _AGENCIES, _AGENCY
-from ..graph.citations import EARLY, normal_key
+from ..graph.citations import _NAMES, normal_key
+
+WORDS_VERSION = 1  # raise it when the rules change, because the index depends on them
 
 # Left out because nearly every passage has them. "No", "not" and "over" can matter, so they stay.
 _COMMON = set(
@@ -26,10 +28,9 @@ _IN_NAMES = {
     "govt": "government", "ins": "insurance", "intl": "international", "mfg": "manufacturing",
     "natl": "national", "rr": "railroad", "ry": "railway",
 }  # fmt: skip
-_EARLY = "|".join([*EARLY, "Dallas", "Wheaton", "Peters", "Howard", "Wallace", "Cr"])
 _CITATION = re.compile(
     rf"\b(?P<volume>\d{{1,3}})\s+(?P<reporter>U\.?\s?S\.?|S(?:up)?\.?\s?Ct\.?|L\.?\s?Ed\.?(?:\s?2d)?"
-    rf"|(?:{_EARLY})\b\.?),?\s*(?:(?P<page>\b\d{{1,4}})\b|at\b|[_\-–—])",
+    rf"|(?:{_NAMES})\b\.?),?\s*(?:(?P<page>\b\d{{1,4}})\b|at\b|[_\-–—])",
     re.IGNORECASE,
 )
 _FULL = re.compile(r"\d+(?:us|sct|led|led2d)\d+")
