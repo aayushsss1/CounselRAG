@@ -444,7 +444,9 @@ def check_balance(data: Path, folder: Path) -> dict:
     raw, clean = data / "raw", data / "clean"
     features, cited = _features(raw, clean), _cited(raw, clean)
     names = dict(duckdb.sql(f"select scdb_id, name from '{clean}/cases.parquet'").fetchall())
-    entries = {e.case_id: e for e in _entries(folder)}
+    corrections = _records(folder / "corrections.jsonl")
+    entries = {e.case_id: e for e in overrulers.add(_entries(folder), corrections)}
+    earlier = {c["case_id"]: features[c["by"]].decided for c in corrections}
     end, rows, parts = date.fromisoformat(CUTOFF), [], []
     dropped = {r["case_id"] for r in _records(folder / EXCLUDED)}
     for pair in _records(folder / "controls.jsonl"):
@@ -452,6 +454,7 @@ def check_balance(data: Path, folder: Path) -> dict:
             continue
         entry = entries[pair["overruled"]]
         when = date.fromisoformat(pair["as_of"])
+        when = min(when, earlier.get(entry.case_id, when))
         for case_id, label in ((entry.case_id, True), (pair["control"], False)):
             x = features[case_id]
             found = balance.features(
@@ -509,6 +512,7 @@ def other_overrulers(data: Path, folder: Path) -> dict:
     for entry in _entries(folder):
         after = passages.decided.get(entry.case_id, date(entry.year, 12, 31))
         later = passages.later(entry.cite, entry.name, after)
+        alone = set()
         found = {
             by_cite[cite]: "credited by a later opinion"
             for cite in overrulers.credited(later, entry.cite)
@@ -516,17 +520,25 @@ def other_overrulers(data: Path, folder: Path) -> dict:
         }
         for number in asked[entry.case_id]:
             said = [r[number].by for r in (first, second) if number in r and r[number].by]
+            other = [x for x in said if not any(overrulers.same_case(x, y) for y in entry.by_names)]
             for case_id in {o.case_id for o in later}:
                 name = passages.names[case_id]
                 if len(said) == 2 and all(overrulers.same_case(x, name) for x in said):
                     found.setdefault(case_id, "named by both readers")
+                elif any(overrulers.same_case(x, name) for x in other):
+                    alone.add(case_id)
+        unread += [
+            {"case_id": entry.case_id, "by": case_id, "why": "named by one reader"}
+            for case_id in sorted(alone - set(found) - set(entry.by))
+            if passages.decided[case_id] > after
+        ]
         for case_id, source in sorted(found.items()):
             if case_id in entry.by or passages.decided[case_id] <= after:
                 continue
             own = passages.opinions[case_id]
             shown = reading.excerpts(own, entry.cite, entry.name, 6, mentions=3)
             if not shown:  # it never mentions the case, so there is nothing to judge it by
-                unread.append({"case_id": entry.case_id, "by": case_id})
+                unread.append({"case_id": entry.case_id, "by": case_id, "why": "no passage"})
             else:
                 sources[source] += 1
                 about = {"case_id": entry.case_id, "cite": entry.cite, "name": entry.name}
@@ -541,7 +553,7 @@ def other_overrulers(data: Path, folder: Path) -> dict:
     return {
         "candidates": len(items),
         "found because": dict(sources),
-        "without a passage": len(unread),
+        "not judged": dict(Counter(row["why"] for row in unread)),
     }
 
 
@@ -553,7 +565,7 @@ def correct(folder: Path) -> dict:
     """
     readers = [answers.read(folder / "answers" / reader) for reader in ("E", "F")]
     unsure = [row["case_id"] for row in _records(folder / "others_unread.jsonl")]
-    kept, totals = [], Counter({"without a passage": len(unsure)})
+    kept, totals = [], Counter({"not judged": len(unsure)})
     for item in _records(folder / "others_items.jsonl"):
         found = [reader.get(item["item"]) for reader in readers]
         if any(answers.problem(x, item) for x in found):
@@ -612,6 +624,9 @@ def seal_key(args) -> dict:
         [{**about[pair["control"]], "overruled": pair["overruled"]} for pair in pairs],
         *_seen([folder / SEEN, *args.seen_cites], args.seen_text),
     )
+    # Nothing starts at such a citation. The table's one case is Justice Powell's separate
+    # opinion in Johnson v. Louisiana, and a question about the decision would be unfair.
+    entries = [e for e in entries if not e.case_id.startswith("cite:")]
     outside = {e.case_id for e in entries if e.case_id.startswith("cl:")}
     for number, name in (
         duckdb.sql(f"select id, case_name from '{raw}/scotus_*.parquet'").fetchall()

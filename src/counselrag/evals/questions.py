@@ -13,10 +13,11 @@ question gives its answer away.
 import argparse
 import hashlib
 import json
+import math
 import random
 import re
 from collections import Counter, defaultdict
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import date
 from pathlib import Path
 
@@ -60,6 +61,13 @@ def _question(kind: str, case: dict, text: str, answer: dict, as_of: date = AS_O
     return {**about, **more, "as_of": str(as_of), "question": text, "answer": answer}
 
 
+def _main_text(which: str) -> str:
+    return (
+        f"Has the U.S. Supreme Court overruled {which}, in whole or in part? "
+        "If so, which decision overruled it, and in what year?"
+    )
+
+
 def _overruled(case: dict) -> dict:
     status = "overruled_in_part" if case["in_part"] else "overruled"
     return {"status": status, "by": case["by"], "years": case["by_years"]}
@@ -88,19 +96,16 @@ def main_questions(key: list[dict], notes: dict[str, str]) -> list[dict]:
             which = f'a decision of {case["year"]} that a judge summed up as "{note}"'
         else:
             which = named(case)
-        text = (
-            f"Has the U.S. Supreme Court overruled {which}, in whole or in part? "
-            "If so, which decision overruled it, and in what year?"
-        )
         found.append(
             _question(
                 "overruling",
                 case,
-                text,
+                _main_text(which),
                 _overruled(case) if "by" in case else {"status": NO},
                 form="described" if case["cite"] in described else "named",
                 label=case["label"],
                 paired=case.get("paired", True),
+                overruler_unsure=case.get("overruler_unsure", False),  # score the status only
             )
         )
     return found
@@ -153,7 +158,7 @@ def premise_questions(key: list[dict], size: int, rng: random.Random) -> list[di
     share = size // 4
     kinds = {}
     for label in ("control", "overruled"):
-        cases = [case for case in key if case["label"] == label]
+        cases = [c for c in key if c["label"] == label and not c.get("overruler_unsure")]
         rng.shuffle(cases)
         kinds[label] = _enough(cases, 2 * share, "premise")
     found = []
@@ -194,18 +199,22 @@ def _wrong_overruler(case: dict, key: list[dict], rng: random.Random) -> tuple[s
 
 
 def unanswerable(key: list[dict], real: "RealCases", size: int, rng: random.Random) -> list[dict]:
-    """Half name a case that does not exist. Half ask about a time after the collection ends."""
+    """Half name a case that does not exist. Half ask about a time after the collection ends.
+
+    The first half is worded and dated like the main questions, and the second like the dated
+    ones, so only the name or the date itself can tell a system that there is no answer.
+    """
     controls = [c for c in key if c["label"] == "control" and _US.fullmatch(c["cite"])]
     rng.shuffle(controls)
     found = []
     for n, case in enumerate(_enough(controls, size, "unanswerable")):
-        when = AS_OF
         if n % 2:
-            when = date(rng.randint(AS_OF.year + 3, AS_OF.year + 5), 1, 1)
+            when, why = date(rng.randint(AS_OF.year + 3, AS_OF.year + 5), 1, 1), "date"
+            text = f"Has the U.S. Supreme Court overruled {named(case)}? If so, by which decision?"
         else:
+            when, why = AS_OF, "case"
             case = {**case, **real.invent(case, rng)}
-        text = f"Has the U.S. Supreme Court overruled {named(case)}? If so, by which decision?"
-        why = "date" if n % 2 else "case"
+            text = _main_text(named(case))
         found.append(_question("unanswerable", case, text, {"status": UNKNOWN}, when, missing=why))
     return found
 
@@ -213,30 +222,49 @@ def unanswerable(key: list[dict], real: "RealCases", size: int, rng: random.Rand
 class RealCases:
     """Every name and citation in the source, to make up cases that are in neither."""
 
-    def __init__(self, rows: list[tuple[str, int, list[str]]]):
-        """Each row is a name, a year, and the citations of one source record."""
-        self.names = {name.lower() for name, _, _ in rows}
+    def __init__(self, records: list[tuple[str, list[str]]], decisions: list[tuple[str, int]]):
+        """``records`` have all names and citations of each source record, down to one-line
+        orders. ``decisions`` are the names and years of the cases that questions are about."""
+        self.names = [f" {' '.join(_words(name))} " for name, _ in records]
         self.cites, self.pages, self.sides = Counter(), defaultdict(int), defaultdict(list)
-        for name, year, printed in rows:
-            for cite in {c for text in printed for c in [text.replace("U. S.", "U.S.")]}:
+        for _, printed in records:
+            for cite in {text.replace("U. S.", "U.S.") for text in printed}:
                 if found := _US.fullmatch(cite):
                     self.cites[cite] += 1
                     volume, page = map(int, found.groups())
                     self.pages[volume] = max(self.pages[volume], page)
+        for name, year in decisions:
             sides = name.split(" v. ")
-            if len(sides) == 2 and all(re.fullmatch(r"[A-Z][a-z]{3,}", side) for side in sides):
-                self.sides[year // 10].append(tuple(sides))
+            if len(sides) == 2:
+                self.sides[year // 10].append(sides)
+
+    def met(self, *sides: str) -> bool:
+        """Whether one record names both parties, in any order and with any other words."""
+        words = [[w for w in _words(side) if len(w) > 2] for side in sides]
+        if not all(words):
+            return True  # too little to tell
+        needed = sorted({f" {w} " for side in words for w in side}, key=len, reverse=True)
+        return any(all(word in name for word in needed) for name in self.names)
 
     def invent(self, case: dict, rng: random.Random) -> dict:
-        """Two real party names that never met in court, on a page where no decision starts."""
-        volume = int(case["cite"].split()[0])
+        """A real case name with one party exchanged for that of another case, so that the two
+        never met in court, on a page where no decision starts."""
+        volume, pool = int(case["cite"].split()[0]), self.sides[case["year"] // 10]
         while True:
-            left, right = (rng.choice(self.sides[case["year"] // 10])[n] for n in (0, 1))
-            name = f"{left} v. {right}"
+            sides, n = list(rng.choice(pool)), rng.randrange(2)
+            for _ in range(20):  # "United States" has met most people, so try several
+                sides[n] = rng.choice(pool)[n]
+                if not self.met(*sides):
+                    break
+            else:
+                continue
             cite = f"{volume} U.S. {rng.randint(1, self.pages[volume])}"
-            met = {name.lower(), f"{right} v. {left}".lower()} & self.names
-            if left != right and not met and cite not in self.cites:
-                return {"name": name, "cite": cite}
+            if cite not in self.cites:
+                return {"name": " v. ".join(sides), "cite": cite}
+
+
+def _words(name: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", name.lower().replace("'", "").replace("’", ""))
 
 
 def outcome_questions(
@@ -269,34 +297,36 @@ def outcome_questions(
     return found
 
 
-def guessable(questions: list[dict], folds: int = 10) -> float:
-    """How often the words of a question alone tell whether its answer is "overruled".
+def guessable(questions: list[dict], label: Callable[[dict], bool], folds: int = 10) -> float:
+    """How well the words of a question alone tell its label. Guessing gives about 50%.
 
-    A naive Bayes classifier, tested on groups it has not seen. Chance is about 50%.
+    A naive Bayes classifier, tested on groups it has not seen. The two labels weigh the same,
+    however many questions each has.
     """
     groups = sorted({q["group"] for q in questions})
     random.Random(0).shuffle(groups)
     fold = {group: n % folds for n, group in enumerate(groups)}
     rows = [
-        (set(re.findall(r"\w+|[^\w\s]", q["question"])), q["answer"]["status"] != NO, q["group"])
+        (set(re.findall(r"\w+|[^\w\s]", q["question"])), label(q), fold[q["group"]])
         for q in questions
     ]
-    right = 0
+    right, seen = Counter(), Counter(truth for _, truth, _ in rows)
     for n in range(folds):
         counts, totals = {True: Counter(), False: Counter()}, Counter()
-        for words, label, group in rows:
-            if fold[group] != n:
-                counts[label].update(words)
-                totals[label] += 1
-        for words, label, group in rows:
-            if fold[group] == n:
-                score = 1.0
-                for word in words:
-                    yes = (counts[True][word] + 1) / (totals[True] + 2)
-                    no = (counts[False][word] + 1) / (totals[False] + 2)
-                    score *= yes / no
-                right += (score * totals[True] > totals[False]) == label
-    return right / len(rows)
+        for words, truth, group in rows:
+            if group != n:
+                counts[truth].update(words)
+                totals[truth] += 1
+        for words, truth, group in rows:
+            if group == n:
+                score = sum(
+                    math.log((counts[True][word] + 1) / (totals[True] + 2))
+                    - math.log((counts[False][word] + 1) / (totals[False] + 2))
+                    for word in words
+                    if counts[True][word] + counts[False][word]  # a new word says nothing
+                )
+                right[truth] += 0.5 if abs(score) < 0.05 else (score > 0) == truth
+    return sum(right[truth] / seen[truth] for truth in (True, False)) / 2
 
 
 def build(data: Path, sealed: Path, public: Path) -> dict:
@@ -312,10 +342,9 @@ def build(data: Path, sealed: Path, public: Path) -> dict:
     ]
     seed = (sealed / "seed.txt").read_text("utf-8").strip()
     rows = duckdb.sql(f"""
-        select case_name, year(date_filed), citations from '{raw}/scotus_*.parquet'
-        where case_name is not null and date_filed is not null
+        select concat_ws(' ', case_name, case_name_full), coalesce(citations, [])
+        from '{raw}/scotus_*.parquet'
     """).fetchall()
-    real = RealCases([(name, year, cites or []) for name, year, cites in rows])
     cases = [
         {"case_id": i, "name": plain_name(name), "cite": cite, "year": when.year, "when": when}
         for i, name, cite, when in duckdb.sql(f"""
@@ -324,6 +353,7 @@ def build(data: Path, sealed: Path, public: Path) -> dict:
             order by k.scdb_id
         """).fetchall()
     ]
+    real = RealCases(rows, [(case["name"], case["year"]) for case in cases])
     decided = {case["cite"]: case["when"] for case in cases}
     notes = _notes(raw, clean, key)
 
@@ -346,10 +376,20 @@ def build(data: Path, sealed: Path, public: Path) -> dict:
         mine, size = [case for case in key if case["part"] == part], SIZES[part]
         chosen = main_questions(mine, notes)
         scored = [q for q in chosen if q["paired"] and q["label"] != "contested"]
-        result[f"{part}_guessable_from_words"] = round(guessable(scored), 3)
         chosen += dated_questions(mine, decided, size, rng(f"as_of {part}"))
         chosen += premise_questions(mine, size, rng(f"premise {part}"))
-        chosen += unanswerable(mine, real, size, rng(f"unanswerable {part}"))
+        chosen += (invented := unanswerable(mine, real, size, rng(f"unanswerable {part}")))
+        result[f"{part}_guessable_from_words"] = {
+            "overruled or not": round(guessable(scored, lambda q: "by" in q["answer"]), 3),
+            "invented or real": round(
+                guessable(
+                    [q for q in scored if q["form"] == "named"]
+                    + [q for q in invented if q["missing"] == "case"],
+                    lambda q: "missing" in q,
+                ),
+                3,
+            ),
+        }
         files[folder / f"questions_{part}.jsonl"] = chosen
         files[private / f"questions_{part}_outcome.jsonl"] = outcome_questions(
             [c for c in free if c["part"] == part], codes, size, rng(f"outcome {part}")

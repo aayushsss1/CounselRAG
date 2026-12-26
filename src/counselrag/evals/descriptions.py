@@ -23,7 +23,7 @@ SHA256 = "dbbd1d6030033f06950901d36aea93032d1e59e4f3d46a19369759787bee8fcc"
 _START = re.compile(
     r"(?i)(?:holding|upholding|invalidating|striking down|sustaining|ruling|concluding"
     r"|determining|finding|recognizing|rejecting|refusing|allowing|permitting|requiring"
-    r"|approving|declaring|reversing|affirming)\b"
+    r"|approving|declaring)\b(?! (?:the )?same\b)"
 )
 _GIVES_AWAY = re.compile(  # what became of the case, or the name of another one
     r"(?i)overrul|overturn|abrogat|supersed|no longer|disapprov|repudiat|abandon|good law"
@@ -59,7 +59,17 @@ def usable(text: str, name: str) -> bool:
     )
 
 
+def clean(text: str) -> str:
+    """Drop quotation marks, editors' brackets and page numbers inside a note.
+
+    More controls than overruled cases had quotation marks, which would have been a hint.
+    """
+    text = re.sub(r"\*\d+|[\"“”‘\[\]]", "", text).replace("’", "'")
+    text = re.sub(r"(?<![\w])'|(?<=[^s\W])'(?!\w)", "", text)
+    return re.sub(r"\s+", " ", text).strip(" .;,")
+
+
 def best(notes: list[tuple[str, float]], name: str) -> str | None:
     """CourtListener scores each note by how typical it is of all notes about the opinion."""
-    found = [(score, text) for text, score in notes if usable(text, name)]
-    return re.sub(r"\s+", " ", max(found)[1]).strip(" .;") if found else None
+    found = [(score, clean(text)) for text, score in notes]
+    return max(((s, text) for s, text in found if usable(text, name)), default=(0, None))[1]

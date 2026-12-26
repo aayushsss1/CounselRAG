@@ -284,14 +284,17 @@ There are 40 development questions of each extra type. `python -m counselrag.eva
 
 We dropped counting questions, because the graph's own totals would be the answer. Chains of overrulings are too rare to test (five or six cases), so they become worked examples.
 
-**Described cases.** At least a third of the overruling questions describe the case without naming it, because keyword search nearly solves questions that name it. The descriptions are the short notes that judges put in brackets after a citation, such as "(holding that a search needs a warrant)". CourtListener publishes them. We take the most typical note that is 9 to 45 words long, and drop any that names the case or hints at what became of it. An overruled case and its control are both described or both named, so the form of a question says nothing about its answer.
+**Described cases.** At least a third of the overruling questions describe the case without naming it, because keyword search nearly solves questions that name it. The descriptions are the short notes that judges put in brackets after a citation, such as "(holding that a search needs a warrant)". CourtListener publishes them. We take the most typical note that is 9 to 45 words long, and drop any that names the case or hints at what became of it. Quotation marks and brackets inside a note are removed, because controls had more of them. An overruled case and its control are both described or both named, so the form of a question says nothing about its answer.
 
 **No shortcuts.** An agent review of the first version found that several question types gave their answers away. Among the dated questions, "at least 27 years have passed" was right 87 times in 100, and the wording of every false-premise question fixed its answer. Now every type is made in matched halves:
 
 - Dated questions come in pairs, one asked before an overruling and one after another. Both ask about the same number of years after the case, and the two cases are as close in age as possible.
 - Each premise wording has the answer "overruled" as often as "not overruled".
 - Each outcome appears equally often in every decade, because outcomes changed over time.
-- Names come from one source and in one style for both sides. Invented cases join two real party names that never appear together in a case name, on a page where no decision starts.
+- Names come from one source and in one style for both sides.
+- Questions about invented cases are worded and dated like the main questions. Each invented name is a real one with one party exchanged, checked so that no case name in the source contains both parties, on a page where no decision starts.
+
+A second review found that this last type still had a wording of its own, which is why the rule now covers all types together: no wording has the same answer more than half of the time, unless the date itself decides.
 
 ### The answer key
 
@@ -300,7 +303,7 @@ The official table is a starting point and not the truth. By its own account it 
 - **Missing entries.** *Austin v. Michigan Chamber of Commerce* is absent, although *Citizens United* overruled it.
 - **Surprising entries.** *Plessy v. Ferguson* is listed as overruled by a 1983 case and not by *Brown*.
 
-So we publish a corrected key in which every added decision has a quotation from it. If more than one decision overruled a case, any of them is accepted. Candidates are decisions that a later opinion credits with the overruling, or that both readers named. Two readers then judge each one from its own words. A candidate that is not settled is not added, and its case is left out of the dated questions. The table lists 276 distinct overruled cases before the cutoff.
+So we publish a corrected key in which every added decision has a quotation from it. If more than one decision overruled a case, any of them is accepted. Candidates are decisions that a later opinion credits with the overruling, or that both readers named. Two readers then judge each one from its own words. A candidate that is not settled is not added. Its case is then left out of the dated and premise questions, and in the main set only its status is scored, not which decision overruled it. The table lists 276 distinct overruled cases before the cutoff.
 
 **Controls** are decisions for which we found no Supreme Court overruling through July 2020.
 
@@ -322,10 +325,11 @@ An overruled case is confirmed when two readers see the overruling. If they rely
 - The first two readers agreed on 92.0% of 615 items about whether a case was overruled (Cohen's kappa 0.85). When 40 settled items were hidden among later ones, a reader gave the same answer as before 98.8% of the time.
 - 253 of the 276 listed cases were confirmed from a passage. 23 items went to the owner, including 22 cases that nothing else settles. One case has no usable passage and is left out.
 - 15 open items were read once more, because an opinion often cites a case once and then uses only its name, and the first search missed those mentions. Nine were settled.
-- Later opinions or both readers pointed to 30 overruling decisions that the table does not credit. One was confirmed: *Brown* for *Plessy*. Readers rejected 24 and did not settle one. Four never mention the earlier case, so nobody could judge them. The cases in these last two groups are left out of the dated questions.
+- Later opinions or both readers pointed to 30 overruling decisions that the table does not credit. One was confirmed: *Brown* for *Plessy*. Readers rejected 24 and did not settle one. Four never mention the earlier case, so nobody could judge them. Five more decisions were named by a single reader. The ten cases in these last three groups are marked as unsure.
+- One entry in the table is a separate opinion and not a decision: Justice Powell's in *Johnson v. Louisiana*. It is left out.
 - The table is incomplete. Of 382 candidate controls that were read, both readers independently saw that the Court had overruled or abandoned 22, although the table does not list them. A "never overruled" label taken from the table without reading would often be wrong. In all, 64 candidates were dropped, three of them because the review agent found that later decisions had rejected or left behind their rule.
 - 264 overruled cases have a control. Seven others are outside SCDB, and five lost theirs in the last checks. 138 controls have overruling language near a later citation.
-- The classifier that sees only metadata reaches 53.7% on all pairs and 51.4% on the test part, where chance alone varies by about 2.6 points. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.
+- The classifier that sees only metadata reaches 53.8% on all pairs and 51.4% on the test part, where chance alone varies by about 2.6 points. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.
 
 **What an agent review changed.** The first set of controls had three faults, all found by a reviewer checking the data. The search missed old reporter citations, so 119 controls had been accepted with nobody reading anything, and at least one of them had in fact been overruled. Another control had been read, but was a second decision in a listed dispute that very likely fell with the first. Matching ignored the number of opinions and dissenting votes. The owner's page showed first the passage that a reader had relied on. All three were fixed before the owner saw the page.
 
@@ -348,7 +352,7 @@ An overruled case is confirmed when two readers see the overruling. If they rely
 
 1. **No answer may come from the same source or extraction step as the graph edge that would answer it.** Shared identifiers, names and dates are allowed and are listed in the dataset card.
 2. **Controls are never screened using the graph's own output.**
-3. **A classifier that sees only case metadata must score at most 55%** on the overruling set, where 50% is chance. `build balance` runs it, tested on groups it has not seen. A second one sees only the words of the questions. Both scores are published.
+3. **A classifier that sees only case metadata must score at most 55%** on the overruling set, where 50% is chance. `build balance` runs it, tested on groups it has not seen. A second one sees only the words of the questions, and also tries to tell invented cases from real ones. All scores are published.
 4. **Models are compared only on the same questions and conditions**, with the same corpus, tools and limits.
 5. Every question states its as-of date, normally July 2020, since frontier models know later law.
 6. Every change to a threshold, prompt or label after this version is logged.

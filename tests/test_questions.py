@@ -1,12 +1,13 @@
 import json
 import random
+import re
 from collections import Counter
 from datetime import date
 
 import pytest
 
 from counselrag.evals import questions as q
-from counselrag.evals.descriptions import best, usable
+from counselrag.evals.descriptions import best, clean, usable
 
 
 def overruled(n, in_part=False, year=None, lag=10):
@@ -77,18 +78,65 @@ def test_the_wording_of_a_premise_question_does_not_give_the_answer_away():
             assert bool(right) == x["premise"]
 
 
+RECORDS = [
+    ("Miller v. Stone", ["801 U. S. 7", "830 U.S. 900"]),
+    ("Carter v. United States Jane Carter v. The United States", []),
+    ("Hayes v. Ohio", []),
+    ("In re Hayes and the Stone Company", []),
+    *(("Old v. New", [f"{800 + n} U.S. 990"]) for n in range(80)),
+]
+DECISIONS = [
+    (name, 1900 + 10 * decade)
+    for decade in range(6)
+    for name in ("Miller v. Stone", "Carter v. United States", "Hayes v. Ohio")
+]
+
+
+def test_parties_have_met_if_any_record_names_both():
+    real = q.RealCases(RECORDS, DECISIONS)
+    assert real.met("Stone", "Miller") and real.met("Hayes", "Stone Co.")
+    assert real.met("Carter", "United States") and not real.met("Miller", "United States")
+    assert real.met("X", "Stone")  # too short to tell
+
+
 def test_unanswerable_questions_use_no_real_case_or_a_date_after_the_collection():
-    rows = [(f"{a} v. {b}", 1900 + 10 * d, ["801 U. S. 7", "830 U.S. 900"])
-            for d in range(6) for a, b in (("Miller", "Stone"), ("Carter", "Hayes"))]  # fmt: skip
-    rows += [("Old v. New", 1900, [f"{800 + n} U.S. 990"]) for n in range(80)]
-    real = q.RealCases(rows)
+    real = q.RealCases(RECORDS, DECISIONS)
     found = q.unanswerable(KEY, real, 40, random.Random(3))
     assert {x["answer"]["status"] for x in found} == {q.UNKNOWN}
     assert Counter(x["missing"] for x in found) == {"date": 20, "case": 20}
     for x in found:
         assert (x["as_of"] > str(q.AS_OF)) == ("Good" in x["question"])
         if x["missing"] == "case":
-            assert "Miller v. Stone" not in x["question"] and x["cite"] not in real.cites
+            assert x["cite"] not in real.cites
+            assert not any(name in x["question"] for name, _ in DECISIONS)
+    assert any("United States, " in x["question"] for x in found)  # not only "Word v. Word"
+
+
+def test_no_wording_belongs_to_one_answer_unless_the_date_itself_decides():
+    real = q.RealCases(RECORDS, DECISIONS)
+    found = [
+        *q.main_questions(KEY, {}),
+        *q.dated_questions(KEY, DECIDED, 40, random.Random(1)),
+        *q.premise_questions(KEY, 40, random.Random(2)),
+        *q.unanswerable(KEY, real, 40, random.Random(3)),
+    ]
+    forms = {}
+    for x in found:
+        form = re.sub(r"[A-Z]\w* v\. [\w ]+, \d+ U\.S\. \d+ \(\d+\)", "CASE", x["question"])
+        assert form.count("CASE") in (1, 2)
+        if x["as_of"] <= str(q.AS_OF):
+            form = re.sub(r"January 1, \d+", "DATE", form)
+            forms.setdefault(form, Counter())[x["answer"]["status"]] += 1
+    assert len(forms) == 4
+    assert all(max(counts.values()) <= 0.5 * counts.total() for counts in forms.values())
+
+
+def test_cases_with_an_unsure_overruler_are_scored_on_status_only():
+    key = [{**KEY[0], "overruler_unsure": True}, *KEY[1:]]
+    assert [x["overruler_unsure"] for x in q.main_questions(key, {})[:2]] == [True, False]
+    for seed in range(5):
+        found = q.premise_questions(key, 40, random.Random(seed))
+        assert KEY[0]["cite"] not in {x["cite"] for x in found}
 
 
 def test_outcomes_are_even_in_every_decade():
@@ -113,7 +161,17 @@ def test_telltale_words_are_noticed():
              "answer": {"status": q.NO if n % 2 else "overruled"}} for n in range(200)]  # fmt: skip
     told = [{**x, "question": x["question"] + ("’" if x["answer"]["status"] == q.NO else "'")}
             for x in fair]  # fmt: skip
-    assert q.guessable(fair) < 0.6 and q.guessable(told) > 0.95
+
+    def label(x):
+        return "status" in x["answer"] and x["answer"]["status"] != q.NO
+
+    assert q.guessable(fair, label) < 0.6 and q.guessable(told, label) > 0.95
+
+
+def test_always_giving_the_common_answer_counts_as_guessing():
+    rare = [{"question": f"Was case {n} overruled?", "group": f"g{n}", "rare": n % 10 == 0}
+            for n in range(200)]  # fmt: skip
+    assert q.guessable(rare, lambda x: x["rare"]) < 0.6
 
 
 def test_a_judges_note_must_not_name_the_case_or_say_what_became_of_it():
@@ -124,6 +182,8 @@ def test_a_judges_note_must_not_name_the_case_or_say_what_became_of_it():
         "holding for the plaintiff", "the Court said much about searches at night in this case",
     ):  # fmt: skip
         assert not usable(bad, "Alpha v. Beta")
+    assert not usable("affirming a judgment that a search of a home at night was lawful", "A v. B")
+    assert not usable("holding the same for searches of a home at night by the police", "A v. B")
     assert best([(good, 0.2), (good + "  alone.", 0.9)], "Alpha v. Beta") == good + " alone"
 
 
@@ -134,3 +194,8 @@ def test_a_changed_key_and_an_unsealed_key_are_refused(tmp_path):
     (tmp_path / "test.jsonl").write_text("{}\n")
     with pytest.raises(SystemExit, match="not the file that was sealed"):
         q.build(tmp_path, tmp_path, tmp_path)
+
+
+def test_a_judges_note_loses_marks_that_only_some_notes_have():
+    note = "holding that “ ‘caused’ [the] check” is the States’ and *394 a judge’s “[r]ule”"
+    assert clean(note) == "holding that caused the check is the States' and a judge's rule"
