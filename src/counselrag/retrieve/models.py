@@ -70,8 +70,8 @@ def _load(kind: str, model: Model):
 class Embedder:
     """Turns texts into vectors of length one, so that a dot product compares them."""
 
-    def __init__(self, name: str):
-        self._model = EMBEDDERS[name]
+    def __init__(self, name: str, batch: int = 32):
+        self._model, self._batch = EMBEDDERS[name], batch
         self._loaded = _load("SentenceTransformer", self._model)
         self.id = f"{self._model.source} {self._model.revision}"
 
@@ -82,11 +82,11 @@ class Embedder:
         return self._encode([self._model.before_query + text])[0]
 
     def _encode(self, texts: list[str]) -> np.ndarray:
-        return self._loaded.encode(texts, batch_size=32, normalize_embeddings=True)
+        return self._loaded.encode(texts, batch_size=self._batch, normalize_embeddings=True)
 
 
 class Reranker:
-    """Reads the question and a passage together. Slower than comparing vectors, but better."""
+    """Reads the question and a passage together, which is slower than comparing vectors."""
 
     def __init__(self, name: str):
         self._loaded = _load("CrossEncoder", RERANKERS[name])

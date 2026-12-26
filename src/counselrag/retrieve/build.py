@@ -40,6 +40,9 @@ def main() -> None:
     parser.add_argument("--data", type=Path, default=Path("data"))
     parser.add_argument("--model", choices=EMBEDDERS, default="granite-small")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--batch", type=int, default=32, help="passages embedded at once; fewer need less memory"
+    )
     parser.add_argument("--sample", type=int, default=2000, help="passages to embed for estimate")
     args = parser.parse_args()
     if args.step == "passages":
@@ -50,10 +53,10 @@ def main() -> None:
     elif args.step == "keywords":
         keywords.build(passages)
     elif args.step == "estimate":
-        print(estimate(passages, Embedder(args.model), args.sample))
+        print(estimate(passages, Embedder(args.model, args.batch), args.sample))
     else:
         started = time.monotonic()
-        for done in vectors.build(passages, args.model, Embedder(args.model)):
+        for done in vectors.build(passages, args.model, Embedder(args.model, args.batch)):
             hours = (time.monotonic() - started) / 3600
             print(f"{done:,} of {len(passages):,} after {hours:.2f} hours", flush=True)
 
