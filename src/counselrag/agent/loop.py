@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from .models import Model, Reply
 from .toolbox import CALLS, CONDITIONS, Read, Toolbox
 
-PROMPT = "answer-1"  # stored with every run; raise it when any words below change
+PROMPT = "answer-2"  # stored with every run; raise it when any words below change
 CLOSED, SINGLE = "closed", "single"  # nothing to read, and one search made for the model
 ALL = (CLOSED, SINGLE, *CONDITIONS)
 
@@ -26,7 +26,9 @@ _WITH_TOOLS = f"""\
 Look things up with the tools before you answer. You may make {CALLS} calls, and an answer that \
 is not in what you read counts as a guess. A decision may have been overruled by a later one, so \
 always check for that. A later decision that only cites, limits or criticizes a decision does not \
-overrule it. When you have found enough, stop calling tools and say what you found."""
+overrule it. Before you say that nothing overruled a decision, search the text of the opinions for \
+its name together with "overruled". When you have found enough, stop calling tools and say what \
+you found."""
 _FINAL = "Now give your final answer in the requested format."
 
 _CITED = {

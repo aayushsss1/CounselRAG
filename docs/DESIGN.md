@@ -427,6 +427,7 @@ Choices made when the loop was built (`agent/`):
 - When there is no overruling record, the tool says that the records are incomplete and that the text should be searched too. That is true, and without it the model took an empty record for an answer.
 - Single-shot retrieval gets as many passages as fit into the same 24,000 characters, so it is not held back by reading less.
 - All conditions with tools have the same instructions, word for word. Only the list of tools differs.
+- The instructions were changed after a first trial with 40 development questions (`answer-1`). The model named the right decision and year in all 12 cases that it found, but called 7 of them "in part", because opinions seldom say how much was overruled. It also stopped at an empty record without searching the text. `answer-2` settles the unclear case and asks for a search of the text before the model says that nothing was overruled. Both changes apply to every condition.
 
 ### Answers
 
@@ -437,7 +438,7 @@ Status is one of:
 | Status | Meaning |
 |---|---|
 | `overruled` | By the date in the question, the Court had overruled the decision |
-| `overruled_in_part` | By that date, the Court had overruled part of it |
+| `overruled_in_part` | By that date, the Court had overruled only part of it. If it is not clear whether all of it was overruled, the answer is `overruled` |
 | `no_overruling_found` | The collection contains or mentions the decision, and by that date nothing in the collection overruled it |
 | `cannot_determine` | The decision appears nowhere in the collection, or the date is after the collection ends (31 July 2020) |
 
