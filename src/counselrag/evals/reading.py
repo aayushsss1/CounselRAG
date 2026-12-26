@@ -48,6 +48,11 @@ class Excerpt:
     opinion: str
     text: str
 
+    @property
+    def telling(self) -> bool:
+        """Whether it has any wording that could signal an overruling."""
+        return bool(_WORDS.search(self.text) or _SOFTER.search(self.text))
+
 
 @dataclass(frozen=True)
 class _Marks:
@@ -94,7 +99,7 @@ def excerpts(
         cited = marks.cited.get(cite, [])
         names = [re.escape(n) for n in short_names(name)]
         named = []
-        if names and (marks.words or not cited):
+        if names and (marks.words or not cited or mentions > 1):
             named = [m.start() for m in re.finditer(rf"\b(?:{'|'.join(names)})\b", text)]
         if named and marks.words and (cited or len(names) == 1 or names_both(name, text)):
             for word_start, word_end in marks.words:
@@ -105,7 +110,9 @@ def excerpts(
                     at = min(word_start, close[0])
                     spans.append((max(0, at - 350), min(len(text), word_end + 450), 1))
         if not spans and mentions:
-            places = list(cited or named)
+            # An opinion often cites a case once and then uses only its name, so when one opinion
+            # is read closely, the names count as well.
+            places = sorted({*cited, *named}) if mentions > 1 else list(cited or named)
             soft = [w.start() for w in _SOFTER.finditer(text)] if places else []
             places.sort(key=lambda at: min((abs(at - w) for w in soft), default=10**9))  # noqa: B023
             for at in places[:mentions]:

@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from collections import Counter
+from collections.abc import Collection, Iterable
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,6 +13,11 @@ from .answers import SAYS_OVERRULED
 
 # How to refer to a decision: recent ones are not in the U.S. Reports yet. For DuckDB.
 CITE = "coalesce(nullif(k.us_cite, ''), nullif(k.sct_cite, ''), 'No. ' || k.docket)"
+
+
+def plain_name(name: str) -> str:
+    """One style for all names, because the source of a name could give its label away."""
+    return re.sub(r"\s+", " ", name.replace("’", "'").replace("‘", "'")).strip()
 
 
 def final_labels(
@@ -55,9 +61,22 @@ def final_labels(
 
 
 def records(
-    entries: list[key.Overruled], pairs: list[dict], labels: dict[str, str], about: dict[str, dict]
+    entries: list[key.Overruled],
+    pairs: list[dict],
+    labels: dict[str, str],
+    about: dict[str, dict],
+    corrections: Iterable[dict] = (),
+    unsure: Collection[str] = (),
 ) -> list[dict]:
-    """The answer key: overruled cases, and controls with the group and part of their match."""
+    """The answer key: overruled cases, and controls with the group and part of their match.
+
+    Names come from ``about`` for both kinds. ``corrections`` are overruling decisions that the
+    official table lacks. In ``unsure`` cases, a reader saw another one that was not confirmed.
+    """
+    added = {}
+    for c in corrections:
+        by = about.get(c["by"], {}).get("cite") or c["by"]
+        added.setdefault(c["case_id"], []).append({"by": by, "quote": c["quote"]})
     found = []
     by_case = {entry.case_id: entry for entry in entries}
     paired = {p["overruled"] for p in pairs if labels.get(p["control"]) == "control"}
@@ -67,9 +86,16 @@ def records(
             continue
         found.append(
             {
-                "cite": entry.cite, "name": entry.name, "year": entry.year, "label": label,
+                "cite": entry.cite, "year": entry.year, "label": label,
+                "name": about.get(entry.case_id, {}).get("name") or plain_name(entry.name),
                 "by": [about.get(i, {}).get("cite") or i.removeprefix("cite:") for i in entry.by],
-                "by_names": list(entry.by_names), "by_years": list(entry.by_years),
+                "by_names": [
+                    about.get(i, {}).get("name") or plain_name(name)
+                    for i, name in zip(entry.by, entry.by_names, strict=True)
+                ],
+                "by_years": list(entry.by_years),
+                "not_in_table": added.get(entry.case_id, []),
+                "overruler_unsure": entry.case_id in unsure,
                 "in_part": entry.in_part, "group": entry.group, "part": entry.part,
                 "paired": entry.case_id in paired,
             }
