@@ -260,28 +260,60 @@ Built, except that the models are not chosen yet and the vectors for the whole c
 
 **Passages.** There are 494,341, with a median of 1,300 characters, which is about 285 tokens. A cut follows a paragraph if one ends between 600 and 2,000 characters, and otherwise a sentence. 88% of the cuts are at a line break, and 0.4% are inside a sentence, where the text goes on for too long without the end of one. The table holds positions, not text, so a passage is always read from the stored opinion.
 
-**Keyword search** is BM25. A citation counts as one word however it is written, so "347 U. S. 483", "347 US 483" and an old reporter's "6 Wheat. 204" (19 U.S. 204) are all found. The name, year and citations of a decision are indexed with each of its passages, because an opinion rarely names itself.
+**Keyword search** is BM25. A citation counts as one word however it is written, so "347 U. S. 483", "347 US 483" and an old reporter's "6 Wheat. 204" (19 U.S. 204, or 19 U.S. (6 Wheat.) 204) are all found. The name, year and citations of a decision are indexed with each of its passages, because an opinion rarely names itself.
 
-**Vector search** compares the question with every passage. In a trial with random numbers of the same size that took 20 to 45 milliseconds, so there is no approximate index that could miss some. The model also reads a line with the decision's name, citation, year and opinion type.
+**Vector search** compares the question with every passage. In a one-off trial with random numbers of the same size that took 20 to 45 milliseconds, so there is no approximate index that could miss some. The model also reads a line with the decision's name, citation, year and opinion type.
 
-**Together.** The two lists are merged by reciprocal rank fusion, and a cross-encoder reranks the best 50. Three rules were added after trying neutral questions (`python -m counselrag.retrieve.check_search`), which are made from the opinions and never ask whether a decision still stands:
+**Together.** The two lists are merged by reciprocal rank fusion, a cross-encoder reranks the best 50, and its order is merged with the order before it. A date limit must be a date or a year, and anything else is refused, because a limit that was misread would let later decisions through.
 
-- *At most two passages from one decision*, unless there is nothing else. Otherwise a question that names a decision gets only that decision's own passages. With keyword search alone on the whole collection, this raised the share of answers that also show another decision citing it from 46% to 100% (200 questions).
-- *Passages with the citation that was asked for come first.* Without this rule, vector search and reranking lost them in about a quarter of such questions, because they prefer decisions with similar names.
-- *The order of keyword search counts once more after reranking*, because the reranker gives names little weight.
+`python -m counselrag.retrieve.check_search` tries all this on neutral questions, which are made from the opinions and never ask whether a decision still stands. The numbers are the share of questions with a right passage among the four returned:
 
-**What the check shows so far.** The share of questions with a right passage among the four returned, for `granite-embedding-small-english-r2` and `ettin-reranker-32m-v1`, with 60 questions of each kind and only 6,222 passages to search:
+- *itself*: given a decision's name, citation and year, a passage of that decision
+- *citing*: for the same question, a passage in which another decision cites it. *Decisions* is how many different ones the answer shows on average.
+- *name only*: the same, given only the name
+- *exact words*: given 25 words in a row, the passage they come from
+- *name and words*: given a decision's name and five words from it, the passage they come from
+- *same case*: given 40 words of one opinion, a passage of another opinion in the same case
 
-| | The decision itself | Another decision citing it | The same, given only the name | Exact words | Another opinion in the same case |
-|---|---|---|---|---|---|
-| Keywords | 100% | 100% | 87% | 100% | 72% |
-| Vectors | 100% | 20% | 17% | 70% | 52% |
-| Merged | 100% | 100% | 57% | 95% | 60% |
-| Merged and reranked | 90% | 100% | 82% | 100% | 70% |
+**Keyword search alone, on the whole collection**, with 200 questions of each kind. The other rows change one rule:
 
-**So far the full search is not better than keyword search alone.** These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions. The three rules were chosen on questions of the same kinds, so the table is not a blind test. On the whole collection, keyword search alone reaches 98%, 100%, 68%, 98% and 40% (200 questions of each kind).
+`check_search --keywords-only --each 200 --rules one --rules no-limit --rules citations-anywhere`
 
-The embedding model and reranker are chosen in step 9 from open-weight models that run on the laptop, by recall at 10 on development questions, and then frozen. The candidates are listed in `models.py`, each pinned to a revision, with a permissive licence and no code of its own to run. Speed was measured on 2,000 passages with nothing else on the graphics chip, and without the line about the decision, which adds a little:
+| | Itself | Citing | Decisions | Name only | Exact words | Name and words | Same case |
+|---|---|---|---|---|---|---|---|
+| Usual rules | 94.5% | 100% | 2.05 | 67% | 99% | 60.5% | 42% |
+| `one` passage from a decision, not two | 94.5% | 100% | 3.01 | 75% | 99% | 50.5% | 44.5% |
+| `no-limit` for one decision | 94.5% | 47% | 0.86 | 46.5% | 99% | 73.5% | 41.5% |
+| `citations-anywhere` | 94.5% | 98% | 2.00 | 67% | 99% | 60.5% | 42.5% |
+
+**All parts, on a sample** of 6,222 passages, with 60 questions of each kind, `granite-embedding-small-english-r2` and `ettin-reranker-32m-v1`. The rows with a name in code style change the rules of the full search:
+
+`check_search --model granite-small --sample 6000 --each 60 --batch 16 --rules heading --rules one --rules one heading --rules reranker-alone --rules reranker-alone heading --rules citations-anywhere`
+
+| | Itself | Citing | Decisions | Name only | Exact words | Name and words | Same case |
+|---|---|---|---|---|---|---|---|
+| Keywords | 100% | 100% | 1.33 | 87% | 100% | 65% | 72% |
+| Vectors | 100% | 20% | 0.22 | 17% | 70% | 32% | 52% |
+| Merged | 100% | 100% | 1.37 | 57% | 95% | 42% | 60% |
+| **Merged and reranked, the full search** | 95% | 100% | 1.53 | 73% | 100% | 58% | 67% |
+| `heading`: the reranker reads name, citation and year too | 100% | 100% | 1.37 | 67% | 100% | 60% | 65% |
+| `one` | 98% | 100% | 1.73 | 75% | 93% | 42% | 70% |
+| `one heading` | 100% | 100% | 1.72 | 73% | 93% | 40% | 68% |
+| `reranker-alone`: the order before it does not count again | 90% | 100% | 1.65 | 82% | 100% | 67% | 67% |
+| `reranker-alone heading` | 100% | 100% | 1.42 | 67% | 100% | 77% | 67% |
+| `citations-anywhere` | 83% | 80% | 1.15 | 73% | 100% | 58% | 67% |
+
+**So far the full search is not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
+
+What the tables say about the rules:
+
+- *At most two passages from one decision*, unless there is nothing else. Without a limit, a question that names a decision mostly gets that decision's own passages. One passage instead of two shows more decisions, but it more often misses a particular passage of the decision that was named. Two stays until development questions decide.
+- *Passages with the citation that was asked for come first.* Without this rule the full search shows no citing decision in one of five such questions, because the models prefer decisions with similar names.
+- *Merging the reranker's order with the one before it* is not shown to help. The rows without it are as good or better, by amounts that can be chance. This is also to be decided on development questions.
+
+The rules were chosen on questions of these kinds, so the tables are not a blind test.
+
+The embedding model and reranker are chosen in step 9 from open-weight models that run on the laptop, by recall at 10 on development questions, and then frozen. The candidates are listed in `models.py`, each pinned to a revision, with a permissive licence and no code of its own to run. Speed was measured on 2,000 passages with nothing else on the graphics chip. `python -m counselrag.retrieve.build estimate --model NAME` repeats this, but it adds the line about the decision, which these figures leave out, so it will be a little slower:
 
 | | Licence | Passages a second | Whole collection |
 |---|---|---|---|

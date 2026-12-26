@@ -89,14 +89,22 @@ This loads everything into a graph database, `data/graph/benchmark.lbug`, in und
 
 ### Building text search
 
+Keyword search needs two steps and no extra packages:
+
 ```bash
-pip install -e ".[search]"                                   # PyTorch and the models, large
 python -m counselrag.retrieve.build passages                 # seconds
 python -m counselrag.retrieve.build keywords                 # about two minutes, 410 MB
+python -m counselrag.retrieve.check_search --keywords-only   # tries it on questions made from the opinions
+```
+
+Vector search and reranking also need PyTorch and the models, which are large:
+
+```bash
+pip install -e ".[search]"
 python -m counselrag.retrieve.build vectors --model granite-small   # over an hour; can stop and go on
 ```
 
-Keyword search needs only the first two steps, and not the extra packages. `python -m counselrag.retrieve.check_search` compares keywords, vectors and reranking on questions made from the opinions.
+Without `--keywords-only`, `check_search` compares keywords, vectors and reranking.
 
 ### Building the benchmark
 
