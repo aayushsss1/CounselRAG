@@ -24,6 +24,11 @@ def test_other_reporters():
     assert words("35 L. Ed. 2d 147") == ["35led2d147", "35led2d"]
 
 
+@pytest.mark.parametrize("text", ["19 U.S. (6 Wheat.) 204", "19 U. S. (6 Wheaton), 204"])
+def test_an_old_reporter_in_brackets_is_part_of_the_citation(text):
+    assert words(text) == words("19 U.S. 204")
+
+
 def test_a_later_mention_shares_the_volume():
     assert "715us" in words("Alpha, 715 U. S., at 495") and "715us" in words("715 U. S. ___")
 
@@ -45,6 +50,10 @@ def test_numbers_that_are_not_citations_stay():
         ("the state's searches", "state search"),
         ("co-operation", "coöperation"),
         ("Alpha v. B. F. Beta", "Alpha v. B.F. Beta"),
+        ("St. Alpha R. Co.", "SAINT ALPHA R. CO."),
+        ("Alpha Life Ins. Co.", "ALPHA LIFE INS. CO."),
+        ("Alpha Cab Co.", "ALPHA CAB CO."),
+        ("Sec. 5", "SEC. 5"),
     ],
 )
 def test_two_spellings_of_one_thing(a, b):

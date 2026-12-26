@@ -14,7 +14,9 @@ import Stemmer
 from ..graph.cases import _AGENCIES, _AGENCY
 from ..graph.citations import _NAMES, normal_key
 
-WORDS_VERSION = 1  # raise it when the rules change, because the index depends on them
+# Raise it when the rules change, because the index depends on them. That includes the rules
+# imported from ``graph``: nothing else notices when those change.
+WORDS_VERSION = 2
 
 # Left out because nearly every passage has them. "No", "not" and "over" can matter, so they stay.
 _COMMON = set(
@@ -26,11 +28,14 @@ _IN_NAMES = {
     "assn": "association", "bd": "board", "bros": "brothers", "co": "company", "comm": "commission",
     "commn": "commission", "commr": "commissioner", "corp": "corporation", "dept": "department",
     "govt": "government", "ins": "insurance", "intl": "international", "mfg": "manufacturing",
-    "natl": "national", "rr": "railroad", "ry": "railway",
+    "natl": "national", "rr": "railroad", "ry": "railway", "st": "saint",
 }  # fmt: skip
+# In names printed in capitals these are mostly "YELLOW CAB CO.", "LIFE INS. CO." and "SEC. 5".
+_NOT_AGENCIES = {"CAB", "INS", "SEC"}
 _CITATION = re.compile(
     rf"\b(?P<volume>\d{{1,3}})\s+(?P<reporter>U\.?\s?S\.?|S(?:up)?\.?\s?Ct\.?|L\.?\s?Ed\.?(?:\s?2d)?"
-    rf"|(?:{_NAMES})\b\.?),?\s*(?:(?P<page>\b\d{{1,4}})\b|at\b|[_\-–—])",
+    rf"|(?:{_NAMES})\b\.?),?\s*(?:\(\d{{1,2}}\s+(?:{_NAMES})\b\.?\),?\s*)?"  # 5 U.S. (1 Cranch) 137
+    r"(?:(?P<page>\b\d{1,4})\b|at\b|[_\-–—])",
     re.IGNORECASE,
 )
 _FULL = re.compile(r"\d+(?:us|sct|led|led2d)\d+")
@@ -44,7 +49,7 @@ def words(text: str) -> list[str]:
     text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
     text = _CITATION.sub(_one_word, text)
     text = _INITIALS.sub(_join, text)
-    text = _AGENCY.sub(lambda agency: _AGENCIES[agency[0]], text).lower()
+    text = _AGENCY.sub(_agency, text).lower()
     text = re.sub(r"\bco-(?=[a-z])", "co", re.sub(r"['’](?:s\b)?", "", text))
     return [_stem(word) for word in _WORD.findall(text) if word not in _COMMON]
 
@@ -67,6 +72,10 @@ def _one_word(found: re.Match) -> str:
 def _join(found: re.Match) -> str:
     letters = re.sub(r"[\s.]", "", found[0])
     return "United States " if letters.upper() == "US" else f"{letters} "
+
+
+def _agency(found: re.Match) -> str:
+    return found[0] if found[0] in _NOT_AGENCIES else _AGENCIES[found[0]]
 
 
 @cache
