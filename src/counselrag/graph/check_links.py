@@ -15,6 +15,9 @@ from pathlib import Path
 import duckdb
 
 THEIRS = "supreme_court_citations.parquet"  # made by counselrag.evals.build
+# The notice printed before each syllabus cites this case (United States v. Detroit Timber).
+# CourtListener counts it for every decision, but the Court is not citing anything there.
+NOTICE = "200 U.S. 321"
 
 
 def pairs(data: Path) -> tuple[set, set, dict[int, date]]:
@@ -59,9 +62,17 @@ def pairs(data: Path) -> tuple[set, set, dict[int, date]]:
 
 def compare(data: Path) -> dict:
     ours, theirs, decided = pairs(data)
+    with duckdb.connect() as db:
+        notice = db.execute(
+            "select row_id from read_parquet($p) where us_cite = $c",
+            {"p": str(data / "clean" / "cases.parquet"), "c": NOTICE},
+        ).fetchone()
+    from_notice = {pair for pair in theirs - ours if notice and pair[1] == notice[0]}
+    theirs = theirs - from_notice
     eras = defaultdict(Counter)
     for name, found in (("both", ours & theirs), ("only ours", ours - theirs),
-                        ("only theirs", theirs - ours)):  # fmt: skip
+                        ("only theirs", theirs - ours),
+                        ("notice before the syllabus", from_notice)):  # fmt: skip
         for citing, _ in found:
             eras[decided[citing].year // 25 * 25][name] += 1
             eras["all"][name] += 1

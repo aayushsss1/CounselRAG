@@ -49,6 +49,13 @@ def test_extra_spaces_do_not_matter_and_positions_stay_true():
     assert (mention.page, mention.name) == (303, "Alpha v. Beta")
 
 
+def test_a_page_may_end_inside_a_citation():
+    text = "Alpha v. Beta, 505 U. S.\n\n144, 156 (1992); 146\n\nU. S. 370. In the U. S.\n\n7, we"
+    found = [m for m in find(text) if m.form == "full"]
+    assert [(m.volume, m.page) for m in found] == [(505, 144), (146, 370)]
+    assert text[found[0].start :].startswith("505 U. S.\n\n144")
+
+
 def test_footnote_numbers_are_not_an_old_style_citation():
     old, new = "Alpha v. Beta, 163 U. S. 537. ", "Alpha v. Beta, 563 U. S. 537. "
     assert [m.form for m in find(old + "71 Ibid. 72 Post, at 12.")] == ["full", "full"]

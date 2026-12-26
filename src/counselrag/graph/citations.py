@@ -23,7 +23,12 @@ _LONG = {
 }  # fmt: skip
 _MODERN = {"US": "US", "SCT": "SCT", "LED": "LED", "LED2D": "LED2D"}
 
-_GAP = re.compile(r"[^\S\n]{2,}(?!\n)|[^\S\n]*(?<!\n)\n(?!\s*\n)\s*")
+# A page can end inside a citation, which leaves a blank line in it: "505 U. S.", "144, 156".
+_GAP = re.compile(
+    r"(?<=\d)\s*\n\s*\n\s*(?=U\.\s?S\.\s*[\d_–—-])"
+    r"|(?:(?<=\d\sU\.S\.)|(?<=\d\sU\.\sS\.))\s*\n\s*\n\s*(?=\d{1,4}(?:,|\s\())"
+    r"|[^\S\n]{2,}(?!\n)|[^\S\n]*(?<!\n)\n(?!\s*\n)\s*"
+)
 _DASHES = re.compile(r"(?<=[SCtd]\.)(\s*)([-–—]{2,})")
 _YEAR = re.compile(r"[\s\d,\-–—_n.&*]{0,40}\((?:[A-Z][^()\d]{0,25})?(1[789]\d\d|20\d\d)\)")
 _BARE_PAGE = re.compile(r"\s*,?\s*(\d{1,4})\b(?!\s+[A-Z][a-z]*\.)")
