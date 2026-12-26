@@ -185,7 +185,35 @@ Links to statutes and constitutional clauses are left for a later release. Every
 
 ### Resolving citations
 
-A number lookup is not enough. In a sample of opinions since 2010, 41% of full U.S. citations (739 of 1,816) had blank page numbers ("576 U. S. ___"). Before 1875, 72 of 156 citations to early named reporters ("6 Wheat. 204") found no match. The resolver therefore also uses case name plus year, and a table that converts early reporters to U.S. volumes. Accuracy is measured on about 200 citations spread across eras and checked by hand, and we report who checked them.
+A number lookup is not enough. In a sample of opinions since 2010, 41% of full U.S. citations (739 of 1,816) had blank page numbers ("576 U. S. ___"), and early opinions name the reporter ("6 Wheat. 204"). The work has two steps:
+
+1. **Find** every citation (`graph/citations.py`), with the `eyecite` library plus rules for forms it does not know, such as "9 Wallace, 353". Citations are often cut in two by a line or page break.
+2. **Decide** which decision each one means (`graph/cases.py`). Where both a page and a case name are given, they must agree. If they do not, the name is looked up in the rest of the volume and in the year, and failing that there is no link. Nicknames such as "The Prize Cases" are the exception: there the page decides. Without a page, the name and the volume or year decide. "Id.", "supra" and "163 U. S., at 541" are followed back to the decision cited before. Orders such as "certiorari denied, 510 U. S. 832" are left out, because they are not decisions.
+
+Every link stores how it was made, so that weaker kinds can be left out later. The weakest rest on a page alone, or on a page and a party such as "United States". The answer key has its own citation finder, so the graph is never checked against itself.
+
+**How well this works.** The program found 376,264 full citations and turned them, together with the short forms, into 307,292 links from an opinion to a decision. Two AI readers separately checked 200 full citations, 25 from each of eight periods. No person checked them. The sample has three gaps. It leaves out citations to orders. It leaves out short forms such as "Id." and "supra". And it leaves out every citation with words such as "overruled" nearby, because the author of the overruling extractor chose the sample and must not see those passages. Links near such words are therefore untested here.
+
+| Opinions from | Right |
+|---|---|
+| before 1880 | 67 of 75 |
+| 1880 to 2020 | 125 of 125 (an error rate of up to about 2% would still fit) |
+
+Both readers named the same nine mistakes. We count one of them as right: a later editor had added a note about an 1870 case to an 1819 opinion, and the program left it out. The readers differed on three more, which also count as right here. Two were page headers in which a decision names itself, and one was a citation that may be to a state court. We then fixed the causes that came up more than once, which corrected four of the eight. The table shows the result before those fixes, because a sample that shaped the rules can no longer test them.
+
+The sample cannot show what the program never found, so we also compare with CourtListener's own citation map (`python -m counselrag.graph.check_links`). It uses the same library, so a form that both miss stays hidden.
+
+| Period | Of their links, we have | Of our links, they have |
+|---|---|---|
+| 1791-1799 | 2 of 7 | 2 of 4 |
+| 1800-1824 | 69.7% | 56.9% |
+| 1825-1849 | 92.6% | 71.8% |
+| 1850-1874 | 91.0% | 39.5% |
+| 1875-1899 | 97.5% | 90.0% |
+| 1900-1999 | 98.9% to 99.5% | 95.7% to 98.1% |
+| 2000-2020 | 99.3% | 96.5% |
+
+This leaves out 493 links to *United States v. Detroit Timber*. The notice printed before each syllabus cites that case, and CourtListener counts it, but the Court is not citing anything there. Links in early opinions are the weakest part of the graph.
 
 ### Finding overruling links
 
