@@ -39,11 +39,9 @@ from .words import citations
 
 CHANGES = {
     "one": {"per_decision": 1},  # passages of one decision in an answer
-    "two": {"per_decision": 2},
     "no-limit": {"per_decision": 1000},
     "citations-anywhere": {"citations_first": False},
-    "text": {"headings": False},  # what the reranker reads
-    "heading": {"headings": True},
+    "heading": {"headings": True},  # read by the reranker too
     "reranker-alone": {"first_order": False},
 }
 
