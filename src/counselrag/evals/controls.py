@@ -53,15 +53,15 @@ class Pair:
     hard: bool
 
 
-def read_issue_areas(archives: Iterable[Path]) -> dict[str, str]:
-    """Broad subject codes from SCDB. Used to match controls, and never published."""
-    areas = {}
+def read_column(archives: Iterable[Path], column: str) -> dict[str, str]:
+    """One SCDB field for every decision. For evaluation only, and never published."""
+    found = {}
     for path in archives:
         with zipfile.ZipFile(path) as archive:
             name = next(n for n in archive.namelist() if n.endswith(".csv"))
             for row in csv.DictReader(io.StringIO(decode(archive.read(name)))):
-                areas[row["caseId"]] = row["issueArea"].strip()
-    return areas
+                found[row["caseId"]] = row[column].strip()
+    return found
 
 
 def distance(case: Features, other: Features, when: date, end: date, cited: CitedBefore) -> float:

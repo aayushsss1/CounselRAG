@@ -246,7 +246,16 @@ Notes such as "overruled by X on date Y" appear on passages in both the flat lis
 
 ### Answers
 
-The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. Status is one of `overruled`, `overruled_in_part`, `no_overruling_found` or `cannot_determine`. A deterministic check then confirms that every cited case exists and was actually retrieved.
+The model returns a fixed structure: status, the overruling case and year where relevant, supporting citations and a short explanation. Status is one of:
+
+| Status | Meaning |
+|---|---|
+| `overruled` | By the date in the question, the Court had overruled the decision |
+| `overruled_in_part` | By that date, the Court had overruled part of it |
+| `no_overruling_found` | The collection contains or mentions the decision, and by that date nothing in the collection overruled it |
+| `cannot_determine` | The decision appears nowhere in the collection, or the date is after the collection ends (31 July 2020) |
+
+Every model gets these definitions in the same words. They are fixed and published with the questions, in `QUESTIONS.json`. In the two gold-evidence conditions the model sees only a few passages, so there `cannot_determine` also means that the passages do not settle it, and the prompt says so. A deterministic check then confirms that every cited case exists and was actually retrieved.
 
 ### Models
 
@@ -257,7 +266,7 @@ The model returns a fixed structure: status, the overruling case and year where 
 
 **Training data never contains Claude output.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. If fine-tuning happens, correct tool paths come from running queries on the graph, and any reasoning text comes from an openly licensed model. Training examples cover every condition equally, so tuning does not favour the graph, and H1 is also reported for the untuned model.
 
-**Claude does not write test questions**, because it is one of the systems being tested. Questions come from templates. Doctrine descriptions come from a person or an open model that is not in the comparison.
+**Claude does not write test questions**, because it is one of the systems being tested. Questions come from templates. Where a question describes a case without naming it, the description was written by a judge.
 
 ## Benchmark
 
@@ -265,14 +274,27 @@ The model returns a fixed structure: status, the overruling case and year where 
 
 | Question type | Items | Where the answer comes from | Why it is independent of the graph |
 |---|---|---|---|
-| **Overruling: status, by which case, what year** (H1) | About 380: 190 overruled, 190 controls | Corrected answer key | Benchmark graph links come only from opinion text |
-| Status as of an earlier date | About 100, analysed separately | Answer key dates | As above. These reuse H1 cases, so they never count as extra H1 items |
-| Single fact: how the Court disposed of the case | About 100, generated locally by script because SCDB's terms are non-commercial | SCDB disposition | Disposition is not loaded into the graph |
-| False premise and unanswerable | About 100 | Written so that the correct answer is known by construction | No edge holds the answer |
+| **Overruling: status, by which case, what year** (H1) | About 370: 185 overruled, 180 controls | Corrected answer key | Benchmark graph links come only from opinion text |
+| Status as of an earlier date | 100, analysed separately. Half ask about a date before the overruling, and half about a date after it | Answer key dates | As above. These reuse H1 cases, so they never count as extra H1 items |
+| Single fact: how the Court disposed of the case | 100, spread evenly over four outcomes and generated locally by script, because SCDB's terms are non-commercial | SCDB disposition | Disposition is not loaded into the graph |
+| True and false premises | 100. "Which decision overruled X?" and "Y overruled X. Is that correct?", each asked about 25 overruled cases and 25 controls. The premise is true in 37 and false in 63, scored separately | Answer key | As for the overruling set. A false premise contradicts the graph |
+| Unanswerable | 100. Half name a case that does not exist. Half ask about a date after the collection ends | Known from how the question was made | No edge holds the answer |
+
+There are 40 development questions of each extra type. `python -m counselrag.evals.questions` writes all of them from templates once the key is sealed, and publishes fingerprints of the test files. It also draws the 1,000 random decisions for checkpoint 1, leaving out every test case and every decision that settles one.
 
 We dropped counting questions, because the graph's own totals would be the answer. Chains of overrulings are too rare to test (five or six cases), so they become worked examples.
 
-At least a third of the overruling questions describe the legal rule without naming the case, because keyword search nearly solves questions that name it.
+**Described cases.** At least a third of the overruling questions describe the case without naming it, because keyword search nearly solves questions that name it. The descriptions are the short notes that judges put in brackets after a citation, such as "(holding that a search needs a warrant)". CourtListener publishes them. We take the most typical note that is 9 to 45 words long, and drop any that names the case or hints at what became of it. Quotation marks and brackets inside a note are removed, because controls had more of them. An overruled case and its control are both described or both named, so the form of a question says nothing about its answer.
+
+**No shortcuts.** An agent review of the first version found that several question types gave their answers away. Among the dated questions, "at least 27 years have passed" was right 87 times in 100, and the wording of every false-premise question fixed its answer. Now every type is made in matched halves:
+
+- Dated questions come in pairs, one asked before an overruling and one after another. Both ask about the same number of years after the case, and the two cases are as close in age as possible.
+- Each premise wording has the answer "overruled" as often as "not overruled".
+- Each outcome appears equally often in every decade, because outcomes changed over time.
+- Names come from one source and in one style for both sides.
+- Questions about invented cases are worded and dated like the main questions. Each invented name is a real one with one party exchanged, checked so that no case name in the source contains both parties, on a page where no decision starts.
+
+A second review found that this last type still had a wording of its own, which is why the rule now covers all types together: no wording has the same answer more than half of the time, unless the date itself decides.
 
 ### The answer key
 
@@ -281,7 +303,7 @@ The official table is a starting point and not the truth. By its own account it 
 - **Missing entries.** *Austin v. Michigan Chamber of Commerce* is absent, although *Citizens United* overruled it.
 - **Surprising entries.** *Plessy v. Ferguson* is listed as overruled by a 1983 case and not by *Brown*.
 
-So we publish a corrected key in which every change has a quotation and a reason. If more than one decision overruled a case, any of them is accepted. The table lists 276 distinct overruled cases before the cutoff.
+So we publish a corrected key in which every added decision has a quotation from it. If more than one decision overruled a case, any of them is accepted. Candidates are decisions that a later opinion credits with the overruling, or that both readers named. Two readers then judge each one from its own words. A candidate that is not settled is not added. Its case is then left out of the dated and premise questions, and in the main set only its status is scored, not which decision overruled it. The table lists 276 distinct overruled cases before the cutoff.
 
 **Controls** are decisions for which we found no Supreme Court overruling through July 2020.
 
@@ -300,11 +322,14 @@ An overruled case is confirmed when two readers see the overruling. If they rely
 
 **What the readings showed** (measured 2026-12-25, before the owner's review):
 
-- The first two readers agreed on 91.2% of 615 items about whether a case was overruled (Cohen's kappa 0.84). When 35 settled overruled items were hidden among later ones, a reader gave the same answer as before 98.6% of the time.
-- 245 of the 276 listed cases were confirmed from a passage. 32 items went to the owner, including 30 cases that nothing else settles. One case has no usable passage and is left out.
+- The first two readers agreed on 92.0% of 615 items about whether a case was overruled (Cohen's kappa 0.85). When 40 settled items were hidden among later ones, a reader gave the same answer as before 98.8% of the time.
+- 253 of the 276 listed cases were confirmed from a passage. 23 items went to the owner, including 22 cases that nothing else settles. One case has no usable passage and is left out.
+- 15 open items were read once more, because an opinion often cites a case once and then uses only its name, and the first search missed those mentions. Nine were settled.
+- Later opinions or both readers pointed to 30 overruling decisions that the table does not credit. One was confirmed: *Brown* for *Plessy*. Readers rejected 24 and did not settle one. Four never mention the earlier case, so nobody could judge them. Five more decisions were named by a single reader. The ten cases in these last three groups are marked as unsure.
+- One entry in the table is a separate opinion and not a decision: Justice Powell's in *Johnson v. Louisiana*. It is left out.
 - The table is incomplete. Of 382 candidate controls that were read, both readers independently saw that the Court had overruled or abandoned 22, although the table does not list them. A "never overruled" label taken from the table without reading would often be wrong. In all, 64 candidates were dropped, three of them because the review agent found that later decisions had rejected or left behind their rule.
 - 264 overruled cases have a control. Seven others are outside SCDB, and five lost theirs in the last checks. 138 controls have overruling language near a later citation.
-- The classifier that sees only metadata reaches 53.7% on all pairs and 51.4% on the test part, where chance alone varies by about 2.6 points. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.
+- The classifier that sees only metadata reaches 53.8% on all pairs and 51.4% on the test part, where chance alone varies by about 2.6 points. With the first set of controls, matched on fewer features, it reached 58% to 60% on the test part.
 
 **What an agent review changed.** The first set of controls had three faults, all found by a reviewer checking the data. The search missed old reporter citations, so 119 controls had been accepted with nobody reading anything, and at least one of them had in fact been overruled. Another control had been read, but was a second decision in a listed dispute that very likely fell with the first. Matching ignored the number of opinions and dissenting votes. The owner's page showed first the passage that a reader had relied on. All three were fixed before the owner saw the page.
 
@@ -327,7 +352,7 @@ An overruled case is confirmed when two readers see the overruling. If they rely
 
 1. **No answer may come from the same source or extraction step as the graph edge that would answer it.** Shared identifiers, names and dates are allowed and are listed in the dataset card.
 2. **Controls are never screened using the graph's own output.**
-3. **A classifier that sees only case metadata and the question text must score at most 55%** on the overruling set, where 50% is chance. Its score is published. `build balance` runs it, tested on groups it has not seen.
+3. **A classifier that sees only case metadata must score at most 55%** on the overruling set, where 50% is chance. `build balance` runs it, tested on groups it has not seen. A second one sees only the words of the questions, and also tries to tell invented cases from real ones. All scores are published.
 4. **Models are compared only on the same questions and conditions**, with the same corpus, tools and limits.
 5. Every question states its as-of date, normally July 2020, since frontier models know later law.
 6. Every change to a threshold, prompt or label after this version is logged.
@@ -368,7 +393,7 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 
 | | Question | Measured on | Continue if | Otherwise |
 |---|---|---|---|---|
-| **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of other opinions, which the sealing script draws from outside the test groups. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
+| **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of 1,000 other decisions, drawn from outside the test groups when the questions are written. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
 | **2** | Is the frontier run affordable? | A 20-question pilot | The projected total fits the budget and the owner approves it | Shrink the frontier subset or drop conditions |
 | **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
 

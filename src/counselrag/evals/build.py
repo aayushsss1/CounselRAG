@@ -6,9 +6,12 @@
 4. ``settle`` turns the readings into labels and drops doubtful controls.
 5. ``replace`` finds new controls for dropped ones and poor matches, to be read as before.
 6. ``balance`` checks that metadata does not give the labels away.
-7. ``widen`` shows more of the overruling decision for items that are still open.
+7. ``widen`` shows more of the overruling decision for items that are still open. ``again``
+   gives an open item to the first two readers once more, if the search now finds more.
 8. ``review`` makes the page on which the owner decides what is left.
-9. ``seal`` applies the owner's answers, fixes the split and publishes a fingerprint.
+9. ``others`` lists decisions that may have overruled a case although the table does not say
+   so, and ``correct`` adds those that two more readers confirm.
+10. ``seal`` applies the owner's answers, fixes the split and publishes a fingerprint.
 
 Every step prints totals only, because whoever runs it may also work on the extractor being
 tested.
@@ -30,6 +33,7 @@ import duckdb
 
 from ..ingest.fetch import download
 from ..ingest.sources import CUTOFF
+from ..ingest.text import decode
 from . import (
     answers,
     balance,
@@ -38,6 +42,7 @@ from . import (
     controls,
     key,
     language,
+    overrulers,
     reading,
     review,
     seal,
@@ -90,7 +95,10 @@ STEPS = {
     "replace": lambda args: replace_controls(args.data, args.key),
     "balance": lambda args: check_balance(args.data, args.key),
     "widen": lambda args: widen(args.data, args.key),
+    "again": lambda args: read_again(args.data, args.key),
     "review": lambda args: make_review(args.key),
+    "others": lambda args: other_overrulers(args.data, args.key),
+    "correct": lambda args: correct(args.key),
     "seal": lambda args: seal_key(args),
 }
 
@@ -257,6 +265,52 @@ def widen(data: Path, folder: Path) -> dict:
     return {"items": len(items), "packets": _write_packets(folder / "wider", items, 15)}
 
 
+def read_again(data: Path, folder: Path) -> dict:
+    """Replace open items for which the Court's opinion has telling passages nobody has seen.
+
+    The new item has a new number, and settled controls are hidden among the new ones.
+    """
+    entries = {entry.case_id: entry for entry in _entries(folder)}
+    status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
+    items, third = _records(folder / "items.jsonl"), _third_items(folder)
+    passages = Passages(data / "raw", data / "clean")
+    replaced, added = [], []
+    for item in items:
+        if item["kind"] != "overruled" or status[item["item"]] not in ("owner", "no passage"):
+            continue
+        entry = entries[item["case_id"]]
+        seen = _squeeze(" ".join(x["text"] for x in third.get(item["item"], item)["excerpts"]))
+        own = passages.opinions.get(item["claimed_by"], [])
+        found = reading.excerpts(own, entry.cite, entry.name, 6, mentions=6)
+        if any(
+            x.opinion in reading.COURT and x.telling and _squeeze(x.text) not in seen for x in found
+        ):
+            replaced.append(item["item"])
+            added.append({**item, "read_again": True, "excerpts": passages.show(found)})
+    rng = random.Random(len(items))
+    settled = [i for i in items if i["kind"] == "control" and status[i["item"]] == "settled"]
+    for item in rng.sample(settled, min(len(settled), len(added) // 3)):
+        added.append({**item, "repeat_of": item["item"]})
+    rng.shuffle(added)
+    _number(added, items, folder)
+    _write(folder / "items.jsonl", [i for i in items if i["item"] not in replaced] + added)
+    first = len(list((folder / "packets").glob("packet_*.txt"))) + 1
+    packets = _write_packets(folder / "packets", added, first=first) if added else 0
+    return {"replaced": len(replaced), "to read": len(added), "packets": packets, "first": first}
+
+
+def _squeeze(text: str) -> str:
+    return "".join(decode(text).split())
+
+
+def _number(added: list[dict], items: list[dict], folder: Path) -> None:
+    """Give each new item a number that no item or answer has ever had."""
+    used = {int(i["item"]) for i in items}
+    used |= {int(number) for reader in _readings(folder) for number in reader}
+    for number, item in enumerate(added, max(used, default=0) + 1):
+        item["item"] = f"{number:04d}"
+
+
 def _readings(folder: Path) -> list[dict[str, answers.Answer]]:
     """Three readings. A reading of the wider passages (D) takes the place of the third."""
     a, b, c, d = (answers.read(folder / "answers" / reader) for reader in "ABCD")
@@ -295,6 +349,8 @@ def settle(folder: Path, drop_doubtful: bool = False) -> dict:
             if third and answers.problem(third, third_items[number]):
                 third = None
             result = answers.settle(item["kind"], a[number], b[number], third, clear)
+            if result == "third reading" and item.get("read_again"):
+                result = "owner"  # it had its third reading before the search improved
             if drop_doubtful and result == "third reading" and item["kind"] == "control":
                 result = "excluded"
             if result == "settled" and item["kind"] == "overruled":
@@ -358,10 +414,7 @@ def replace_controls(data: Path, folder: Path) -> dict:
     for item in rng.sample(again, min(len(again), round(REPEATS * len(added)))):
         added.append({**item, "repeat_of": item["item"]})
     rng.shuffle(added)
-    used = {int(i["item"]) for i in items}
-    used |= {int(number) for reader in _readings(folder) for number in reader}
-    for number, item in enumerate(added, max(used, default=0) + 1):
-        item["item"] = f"{number:04d}"
+    _number(added, items, folder)
     _write(folder / "controls.jsonl", [asdict(p) for p in pairs])
     _write(folder / "items.jsonl", kept + added)
     first = len(list((folder / "packets").glob("packet_*.txt"))) + 1
@@ -391,7 +444,12 @@ def check_balance(data: Path, folder: Path) -> dict:
     raw, clean = data / "raw", data / "clean"
     features, cited = _features(raw, clean), _cited(raw, clean)
     names = dict(duckdb.sql(f"select scdb_id, name from '{clean}/cases.parquet'").fetchall())
-    entries = {e.case_id: e for e in _entries(folder)}
+    corrections = _records(folder / "corrections.jsonl")
+    entries = {e.case_id: e for e in overrulers.add(_entries(folder), corrections)}
+    earlier = {}
+    for c in corrections:
+        when = features[c["by"]].decided
+        earlier[c["case_id"]] = min(when, earlier.get(c["case_id"], when))
     end, rows, parts = date.fromisoformat(CUTOFF), [], []
     dropped = {r["case_id"] for r in _records(folder / EXCLUDED)}
     for pair in _records(folder / "controls.jsonl"):
@@ -399,6 +457,7 @@ def check_balance(data: Path, folder: Path) -> dict:
             continue
         entry = entries[pair["overruled"]]
         when = date.fromisoformat(pair["as_of"])
+        when = min(when, earlier.get(entry.case_id, when))
         for case_id, label in ((entry.case_id, True), (pair["control"], False)):
             x = features[case_id]
             found = balance.features(
@@ -443,6 +502,96 @@ def make_review(folder: Path) -> dict:
     return {"open": len(still_open), "spot_checks": len(chosen) - len(still_open)}
 
 
+def other_overrulers(data: Path, folder: Path) -> dict:
+    """Candidates that the table does not name, each with what that decision itself says."""
+    passages = Passages(data / "raw", data / "clean")
+    by_cite = {cite: case_id for case_id, cite in passages.cites.items() if cite}
+    first, second, _ = _readings(folder)
+    items, unread, sources = [], [], Counter()
+    asked = defaultdict(list)
+    for item in _records(folder / "items.jsonl"):
+        if item["kind"] == "overruled" and "repeat_of" not in item:
+            asked[item["case_id"]].append(item["item"])
+    for entry in _entries(folder):
+        after = passages.decided.get(entry.case_id, date(entry.year, 12, 31))
+        later = passages.later(entry.cite, entry.name, after)
+        alone = set()
+        found = {
+            by_cite[cite]: "credited by a later opinion"
+            for cite in overrulers.credited(later, entry.cite)
+            if cite in by_cite
+        }
+        for number in asked[entry.case_id]:
+            said = [r[number].by for r in (first, second) if number in r and r[number].by]
+            other = [x for x in said if not any(overrulers.same_case(x, y) for y in entry.by_names)]
+            for case_id in {o.case_id for o in later}:
+                name = passages.names[case_id]
+                if len(said) == 2 and all(overrulers.same_case(x, name) for x in said):
+                    found.setdefault(case_id, "named by both readers")
+                elif any(overrulers.same_case(x, name) for x in other):
+                    alone.add(case_id)
+        unread += [
+            {"case_id": entry.case_id, "by": case_id, "why": "named by one reader"}
+            for case_id in sorted(alone - set(found) - set(entry.by))
+            if passages.decided[case_id] > after
+        ]
+        for case_id, source in sorted(found.items()):
+            if case_id in entry.by or passages.decided[case_id] <= after:
+                continue
+            own = passages.opinions[case_id]
+            shown = reading.excerpts(own, entry.cite, entry.name, 6, mentions=3)
+            if not shown:  # it never mentions the case, so there is nothing to judge it by
+                unread.append({"case_id": entry.case_id, "by": case_id, "why": "no passage"})
+            else:
+                sources[source] += 1
+                about = {"case_id": entry.case_id, "cite": entry.cite, "name": entry.name}
+                about |= {"year": entry.year, "by": case_id, "by_name": passages.names[case_id]}
+                about |= {"by_year": passages.decided[case_id].year}
+                items.append({**about, "excerpts": passages.show(shown)})
+    for number, item in enumerate(items, 1):
+        item["item"] = f"o{number:03d}"
+    _write(folder / "others_items.jsonl", items)
+    _write(folder / "others_unread.jsonl", unread)
+    _write_packets(folder / "others", items)
+    return {
+        "candidates": len(items),
+        "found because": dict(sources),
+        "not judged": dict(Counter(row["why"] for row in unread)),
+    }
+
+
+def correct(folder: Path) -> dict:
+    """Keep the candidates that both readers confirm from the Court's own words.
+
+    The rest of what a reader or a later opinion says stays open: such a case is still overruled,
+    but it is not used in questions that depend on the date of the overruling.
+    """
+    readers = [answers.read(folder / "answers" / reader) for reader in ("E", "F")]
+    unsure = [row["case_id"] for row in _records(folder / "others_unread.jsonl")]
+    kept, totals = [], Counter({"not judged": len(unsure)})
+    for item in _records(folder / "others_items.jsonl"):
+        found = [reader.get(item["item"]) for reader in readers]
+        if any(answers.problem(x, item) for x in found):
+            raise SystemExit(f"item {item['item']} has no usable answer yet")
+        yes = [x.answer in answers.SAYS_OVERRULED for x in found]
+        court = {x["text"] for x in item["excerpts"] if x["opinion"] in reading.COURT}
+        if all(yes) and any(answers.has(text, x.quote) for text in court for x in found):
+            quote = next(x.quote for x in found if any(answers.has(t, x.quote) for t in court))
+            kept.append({
+                "case_id": item["case_id"], "by": item["by"], "name": item["by_name"],
+                "year": item["by_year"], "quote": quote,
+            })  # fmt: skip
+            totals["confirmed"] += 1
+        elif any(yes):
+            unsure.append(item["case_id"])
+            totals["unsure"] += 1
+        else:
+            totals["rejected"] += 1
+    _write(folder / "corrections.jsonl", kept)
+    _write(folder / "unsure_overrulers.jsonl", [{"case_id": i} for i in sorted(set(unsure))])
+    return dict(totals)
+
+
 def _seen(cites: list[Path], texts: list[Path]) -> tuple[set[str], list[str]]:
     found = {
         f"{volume} U.S. {page}"
@@ -463,21 +612,37 @@ def seal_key(args) -> dict:
     status = {r["item"]: r["status"] for r in _records(folder / "status.jsonl")}
     labels, checks = seal.final_labels(items, status, owner)
     about = {
-        case_id: {"cite": cite or "", "name": name, "year": when.year}
+        case_id: {"cite": cite, "name": seal.plain_name(name), "year": when.year}
         for case_id, cite, name, when in duckdb.sql(f"""
-            select k.scdb_id, k.us_cite, r.case_name, k.decided
+            select k.scdb_id, {seal.CITE}, r.case_name, k.decided
             from '{clean}/cases.parquet' k join '{raw}/scotus_*.parquet' r on r.id = k.row_id
         """).fetchall()
     }
     pairs = _records(folder / "controls.jsonl")
+    if not (folder / "corrections.jsonl").exists():
+        raise SystemExit("Look for overruling decisions that the table lacks first (correct).")
+    corrections = _records(folder / "corrections.jsonl")
     entries = seal.divide_again(
-        _entries(folder),
+        overrulers.add(_entries(folder), corrections),
         [{**about[pair["control"]], "overruled": pair["overruled"]} for pair in pairs],
         *_seen([folder / SEEN, *args.seen_cites], args.seen_text),
     )
-    found = seal.records(entries, pairs, labels, about)
+    # Nothing starts at such a citation. The table's one case is Justice Powell's separate
+    # opinion in Johnson v. Louisiana, and a question about the decision would be unfair.
+    entries = [e for e in entries if not e.case_id.startswith("cite:")]
+    outside = {e.case_id for e in entries if e.case_id.startswith("cl:")}
+    for number, name in (
+        duckdb.sql(f"select id, case_name from '{raw}/scotus_*.parquet'").fetchall()
+        if outside
+        else ()
+    ):
+        if f"cl:{number}" in outside:
+            about[f"cl:{number}"] = {"name": seal.plain_name(name)}
+    unsure = {r["case_id"] for r in _records(folder / "unsure_overrulers.jsonl")}
+    found = seal.records(entries, pairs, labels, about, corrections, unsure)
     extra = {
         "readers": compare(folder)["agreement"],
+        "overruling_decisions_added": len(corrections),
         "owner_spot_checks": dict(checks),
         "excluded": sum(label == "excluded" for label in labels.values()),
     }
@@ -500,7 +665,7 @@ def _seed(folder: Path) -> int:
 
 
 def _features(raw: Path, clean: Path) -> dict[str, controls.Features]:
-    areas = controls.read_issue_areas(raw.glob("*.zip"))
+    areas = controls.read_column(raw.glob("*.zip"), "issueArea")
     found = duckdb.sql(f"""
         select k.scdb_id, k.decided, k.us_cite, coalesce(k.dissent_votes, 0),
                count(o.opinion_id), coalesce(sum(length(o.text)), 0)
