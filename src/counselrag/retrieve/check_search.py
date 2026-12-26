@@ -7,6 +7,7 @@ stands. The numbers are the share of questions with a right passage among the fo
 - *citing*: for the same question, a passage in which another decision cites it
 - *name only*: given just the name, a passage in which another decision cites it
 - *exact words*: given 25 words in a row, the passage they come from
+- *name and words*: given a decision's name and five words in a row, the passage they come from
 - *same case*: given 40 words of one opinion, a passage of another opinion in that case
 
 *decisions* is not a share. It is how many different decisions the four passages of *citing* show.
@@ -77,7 +78,7 @@ def questions(passages: Passages, each: int, rng: random.Random) -> dict[str, li
     opinions = defaultdict(set)
     for case_id, opinion_id in zip(passages.case_ids, passages.opinion_ids, strict=True):
         opinions[case_id].add(opinion_id)
-    found = {"named": [], "name only": [], "exact words": [], "same case": []}
+    found = {"named": [], "name only": [], "exact words": [], "name and words": [], "same case": []}
     rows = rng.sample(range(len(passages)), min(len(passages), 30 * each))
     for row, text in zip(rows, passages.texts(rows), strict=True):
         case_id, plain = passages.case_ids[row], text.split()
@@ -90,6 +91,8 @@ def questions(passages: Passages, each: int, rng: random.Random) -> dict[str, li
             found["name only"].append((case.name, row, other))
         if len(plain) >= 100:
             found["exact words"].append((" ".join(plain[30:55]), row, case_id))
+            few = f"{passages.cases[case_id].name}: {' '.join(plain[40:45])}"
+            found["name and words"].append((few, row, case_id))
             if len(opinions[case_id]) > 1:
                 found["same case"].append((" ".join(plain[30:70]), row, case_id))
     return {kind: asked[:each] for kind, asked in found.items()}
@@ -107,8 +110,9 @@ def score(passages: Passages, search: Search, asked: dict, sample: np.ndarray) -
     for text, _, case_id in asked["name only"]:
         rows = search.rank(text, sample)[:RESULTS]
         right["name only"].append(bool(_citing(passages, rows, case_id)))
-    for text, asked_row, _ in asked["exact words"]:
-        right["exact words"].append(asked_row in search.rank(text, sample)[:RESULTS])
+    for kind in ("exact words", "name and words"):
+        for text, asked_row, _ in asked[kind]:
+            right[kind].append(asked_row in search.rank(text, sample)[:RESULTS])
     opinion_ids = np.array(passages.opinion_ids)
     for text, asked_row, case_id in asked["same case"]:
         others = sample & (opinion_ids != opinion_ids[asked_row])
