@@ -303,7 +303,7 @@ Built, except that the models are not chosen yet and the vectors for the whole c
 | `reranker-alone heading` | 100% | 100% | 1.42 | 67% | 100% | 77% | 67% |
 | `citations-anywhere` | 83% | 80% | 1.15 | 73% | 100% | 58% | 67% |
 
-**So far the full search is not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
+**So far the full search is not better than keyword search alone** in any of the shares, though its answers show slightly more of the decisions that cite a case. One variant, `reranker-alone heading`, is ahead of keywords on one kind, name and words, with 77% against 65%. These questions reuse words from the opinions, which favours keywords, and with 60 questions a difference of less than about 15 points can be chance. Vector search should help where a question describes a case in other words, and that is still to be shown on development questions.
 
 What the tables say about the rules:
 
