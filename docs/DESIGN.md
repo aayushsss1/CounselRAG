@@ -178,10 +178,12 @@ Character offsets always refer to the cleaned text we store, which is saved with
 |---|---|
 | `HAS_OPINION`, `HAS_PASSAGE` | Structure |
 | `CITES` (Opinion to CaseNode) | One per cited case, with count and passages |
-| `OVERRULES` (CaseNode to CaseNode) | Scope (whole, part, unclear), evidence passage, which signals support it, confidence |
-| `DESCRIBED_AS_OVERRULED` (Opinion to CaseNode) | A later opinion says the case was overruled. Stores the overruling case when named. |
+| `OVERRULES` (CaseNode to CaseNode) | One per passage that names both decisions. Scope (whole, part, unclear), evidence passage, which signal it is (the decision's own words or a later opinion), confidence |
+| `DESCRIBED_AS_OVERRULED` (Opinion to CaseNode) | A later opinion says the case was overruled. Same fields, and the overruling case when named. |
 
 Links to statutes and constitutional clauses are left for a later release. Every edge records its source, the extractor version and the supporting text. `CITES` starts at an opinion because a dissent citing a case is not the Court relying on it. The node is `CaseNode` because `Case` is a reserved word in the database.
+
+Passages about the same overruling are not merged into one edge, because each has its own date. A question about 1950 must not be answered from an opinion of 1970, so the tool joins them only after it has applied the date. `Passage` nodes come with text retrieval in step 9.
 
 ### Resolving citations
 
@@ -250,7 +252,7 @@ Every link in the product graph shows its evidence.
 
 ### Storage
 
-Parquet files are the source of truth. The graph loads into [LadybugDB](https://github.com/LadybugDB/ladybug) 0.24.1, pinned: the MIT-licensed fork of the archived Kuzu project, which runs inside the application and speaks Cypher. In a trial with synthetic data of this shape (29,000 cases, 58,000 opinions, 300,000 citations) it loaded in 0.7 seconds and took 15.6 MB. The fork is young, so all access goes through one small interface that DuckDB could back instead.
+Parquet files are the source of truth. The graph loads into [LadybugDB](https://github.com/LadybugDB/ladybug) 0.24.1, pinned: the MIT-licensed fork of the archived Kuzu project, which runs inside the application and speaks Cypher. The real tables (31,260 cases, 41,809 opinions, 307,897 citation edges) load in 0.6 seconds and take 19.5 MB, before any overruling links. The fork is young, so all access goes through one small interface that DuckDB could back instead.
 
 ### Retrieval
 
@@ -267,6 +269,15 @@ Small models write unreliable graph queries, so every model gets the same fixed 
 | `overruling_records(case_ids, as_of?)`: links with date, scope and evidence | | yes | | yes |
 | `citing_cases(case_ids, opinion_type?, after?, before?)` | | | yes | yes |
 | `cited_cases(case_ids, opinion_type?)` | | | yes | yes |
+
+Choices made when the tools were built (`graph/tools.py`):
+
+- The 20 places in an answer are shared fairly between the cases asked about, and each case has its own total. Decisions that cite a case most often come first, then the newest. Later fame plays no part in this order, because it would reveal what came after the date in a question.
+- `find_case` says how it found each candidate, such as "citation and name" or "part of the name", so that one party in common does not pass for a match. Its candidates with equally good names are ordered by how often they are cited.
+- `after` and `before` leave out the day itself, and `as_of` includes it. With `as_of`, the passage that reports an overruling must also be from that day or before. An overruling that only a later opinion mentions is therefore not shown for the years in between.
+- When opinions are filtered by type, the answer says how many were left out because their type is unknown.
+- 17 source rows hold two decisions that were reported together, so two cases share one text. `citing_cases` counts such a text once and names both decisions, because two entries would make one opinion look like two.
+- Without a table of overruling links, `overruling_records` fails instead of finding nothing, since an empty answer would look like "never overruled".
 
 Notes such as "overruled by X on date Y" appear on passages in both the flat list and full graph conditions. Those two conditions differ only in `citing_cases` and `cited_cases`.
 
