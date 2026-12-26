@@ -10,10 +10,19 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE"]
-dependencies = ["duckdb>=1.4,<2", "pyarrow>=18", "eyecite>=2.7,<3", "ladybug==0.24.1"]
+dependencies = [
+    "duckdb>=1.4,<2",
+    "pyarrow>=18",
+    "eyecite>=2.7,<3",
+    "ladybug==0.24.1",
+    "numpy>=2",
+    "bm25s>=0.3,<0.4",
+    "PyStemmer>=3",
+]
 
 [project.optional-dependencies]
 evals = ["pypdf>=6"]
+search = ["sentence-transformers>=6,<7"]
 dev = ["pytest>=8", "ruff>=0.9"]
 
 [tool.setuptools.packages.find]
