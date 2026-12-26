@@ -123,8 +123,8 @@ B leaves room for C later, because the same tools and test set can be reused.
 |---|---|---|
 | [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases) | Opinions and metadata | CC0, open download. Pinned to revision `5d8d0d8457ef63b6463af9737da21d3badd924ad`. |
 | [Supreme Court Database](https://scdb.la.psu.edu/data/) (SCDB) | Build: identify real decisions, plurality status, presence of dissents. Evaluation: dispositions and the altered-precedent flag. | Treated as CC BY-NC. Downloaded by hand because the site refuses scripts, checked against a known checksum, never committed. The older file is read as cp1252, not UTF-8. |
-| [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | **Starting point for the answer key only** | Rights statement to be confirmed before a derived file is published. |
-| [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | Now: the bulk citation map (533 MB), used only to match controls. Later: decisions after the cutoff. | Bulk files are open. The API needs a free token. |
+| [Constitution Annotated](https://www.govinfo.gov/content/pkg/GPO-CONAN-2022/pdf/GPO-CONAN-2022-42.pdf) table of overruled decisions | Starting point for the answer key, and the list behind the "Check a brief" page. Never used to build the benchmark graph | Written by the Congressional Research Service. We found no copyright notice in it, and [works of the U.S. government have no copyright in the U.S.](https://www.law.cornell.edu/uscode/text/17/105) The page credits it and claims no endorsement. |
+| [CourtListener](https://www.courtlistener.com/help/api/bulk-data/) | The bulk citation map (533 MB), used only to match controls. The table of citations (127 MB), for "Check a brief". Later: decisions after the cutoff. | Bulk files are open. The API needs a free token. |
 
 We do not use the Caselaw Access Project website, because its `robots.txt` disallows automated access.
 
@@ -561,11 +561,35 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 
 ## Demo
 
-- **Check a brief.** Paste text or upload a PDF, and every Supreme Court citation in it is found and checked. It needs no language model, so it is a static page that runs entirely in the visitor's browser. The brief never leaves their computer, and hosting is free. This gives the original project's PDF feature a clear job.
+- **Check a brief.** Paste text or upload a PDF, and every Supreme Court citation in it is found and checked. It needs no language model, so it is a static page that runs entirely in the visitor's browser. The brief never leaves their computer, and hosting is free. This gives the original project's PDF feature a clear job. Details are below.
 - **Ask about a case.** Shows the status, the passage that proves it, the path through the graph and the cutoff.
 - **Compare.** Browse benchmark questions and see how each model answered in each condition. These answers are precomputed, so visitors cannot spend API money.
 
 **Every "overruled" flag shows its evidence.** Overruled cases are only about 1% of decisions. Even a checker that is right 95% of the time on both kinds of case would have only about 16% of its flags correct at that rate.
+
+**How "Check a brief" works** (`web/`, built by `python -m counselrag.demo.build`). The page loads about 700 KB of compressed data: about 34,000 decisions with their names, dates and citations, the pages that have only orders, and the list of overruled decisions. For each citation it looks up the page, compares the names party by party, and compares the year and any parallel citations. If it cannot read a name in front of a citation, it says so.
+
+- **Overrulings** come from the official table, plus ten notices of our own in `web/notices.json`. Two correct the table (*Plessy* and *Austin*, both named elsewhere in this document). The others cover July 2020 to June 2026. Each quotes the Court. The quotes were compared with the opinions by a script when they were added, and again by the agent that reviewed the page. *Lemon* and *Sosa* are marked "abandoned", because the Court did not say "overrule".
+- **One misprint in the table.** One entry gives a page where that decision does not start. The build finds such entries by name, volume and year, and lists them under the right page too. It prints how many there are, not which.
+- **Licences.** Nothing on the page comes from SCDB, whose terms are non-commercial.
+- **Recent volumes.** COLD Cases has almost no U.S. citations after 2014. They come from CourtListener's table, from the Court's bound volumes, and for nine decisions from the Court's own list. All 136 decisions that the Court lists for the 2018 and 2019 terms are there.
+- **The list of overruled decisions stays out of this repository**, because it holds answers of the test part. A test checks that. It is published with the page only.
+
+`python -m counselrag.demo.sample FILE` draws 2,000 opinions since 1880, always the same ones, and `node tests/web/measure.mjs FILE` checks their citations and 5,000 made-up ones of each kind:
+
+| Test | Result |
+|---|---|
+| 23,102 full citations in 2,000 opinions | 93% found, 4.5% on a page with orders, 0.9% "no decision found" |
+| Any warning on these, nearly all false alarms | 3.0%. The most frequent is a name that differs in one party (1.1%) |
+| Found, but without a name in front that the page could read | 2.7% |
+| Invented name, volume and page | 97% get a warning, 2.9% are called an order, 2 of 5,000 pass |
+| Invented name on the page of a real decision | 98.6% get a warning, 0.7% are told that no name was read, 0.7% pass |
+| The same with names in short form, such as "Env't Prot. Servs." | 98.9% get a warning, 0.5% are told that no name was read, 0.7% pass |
+| Real name with a wrong page | 97% get a warning, 2.6% are called an order, 2 of 5,000 pass |
+| Real citation with the year off by five | All get a warning |
+| Real and correct citation, name in full or in short form | None and 3 of 5,000 get a warning |
+
+The invented citations are drawn at random from real names, volumes and pages. A chatbot may invent more believable ones, so this is not a measure of how many of those would be caught. The opinions are not briefs either: their citations are more careful, and the page's data comes partly from the same source.
 
 "Compare" is also a static site. Only "Ask about a case" needs a live model. It runs on a Hugging Face ZeroGPU Space, which supports Gradio only and gives signed-out visitors [two GPU minutes a day](https://huggingface.co/docs/hub/spaces-zerogpu). Recorded examples are the fallback. That Space cannot use the benchmark's Ollama setup, and the page says so.
 
@@ -610,6 +634,7 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-25, correction.** The first version of this section said 51 of 88, and that no change to the model could close the gap. An independent review found that names such as "Beta Co. v. Baker" were cut in half, that some rules took the wrong case from a sentence, and that the second claim was not shown. A second look found four more kinds of sentence that the rules read wrongly. Fixing those changed none of the 76 pairs. The numbers above come from the corrected program.
 - **2026-12-25, exception.** To find the cause of the five wrong links described above, the author looked at the grammar of two sentences that also name a test decision. Every name and content word was blanked out, so only words such as "overruling", "and" and the punctuation were visible.
 - **2026-12-25, change.** One example that was read to improve the rules named a test case, so that case moved to development. Since then the program hides such passages, and a script checks every text that was read. The script names the sealed files, so it is kept beside the key and not in this repository.
+- **2026-12-26, correction.** An independent review of "Check a brief" found one overruled decision that was shown as not overruled, because the official table prints the wrong page for it, and invented names that passed unnoticed when the name was written in short form. Both are fixed, and the build and `measure.mjs` now look for such cases.
 
 ## Licence, budget and review
 

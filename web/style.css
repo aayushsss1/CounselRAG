@@ -1,0 +1,62 @@
+:root {
+  --ink: #1c2430; --soft: #566274; --line: #d9dee6; --paper: #ffffff; --ground: #f5f7fa; --accent: #1f3a5f;
+  --bad: #a4262c; --bad-tint: #fbe9ea; --partly: #9a5200; --partly-tint: #fdf0dd; --check: #6b4e00; --check-tint: #fbf3cf;
+  --unknown: #566274; --unknown-tint: #e9edf2; --fine: #22643c; --fine-tint: #e4f3e9;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e7ebf1; --soft: #a5b0c0; --line: #364152; --paper: #1b222d; --ground: #12171f; --accent: #9cc0ee;
+    --bad: #ff9da1; --bad-tint: #4a2024; --partly: #ffc078; --partly-tint: #45300f; --check: #f0d775; --check-tint: #3f3610;
+    --unknown: #a5b0c0; --unknown-tint: #2a3340; --fine: #93d6ab; --fine-tint: #1d3a28;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+header, main, footer { max-width: 74rem; margin: 0 auto; padding: 0 1.25rem; }
+header { padding-top: 2.5rem; }
+h1 { margin: 0 0 .5rem; font-size: 2.1rem; letter-spacing: -.01em; }
+h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
+header p { max-width: 46rem; margin: .4rem 0; font-size: 1.08rem; }
+header .private, .caution, .note, .cite { color: var(--soft); font-size: .95rem; }
+a { color: var(--accent); }
+#input > label { display: block; font-weight: 600; margin: 1.25rem 0 .4rem; }
+textarea { width: 100%; padding: .8rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); color: inherit; font: inherit; resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .7rem; }
+button, .button { padding: .55rem 1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); color: inherit; font: inherit; cursor: pointer; }
+button.main { background: #1f3a5f; border-color: #1f3a5f; color: #fff; font-weight: 600; }
+button:disabled { opacity: .6; cursor: default; }
+button:focus-visible, textarea:focus-visible, a:focus-visible, summary:focus-visible, #document:focus-visible, #file:focus-visible + * { outline: 3px solid var(--accent); outline-offset: 2px; }
+#file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#message { min-height: 1.5rem; margin: .5rem 0 0; }
+#results { scroll-margin-top: 1rem; }
+#summary { outline: none; }
+#columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1.25rem; align-items: start; }
+#document { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; padding: 1rem 1.2rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; }
+.card { margin: 0 0 .8rem; padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); }
+.card h3 { margin: .35rem 0 0; font-size: 1.05rem; }
+.card p { margin: .3rem 0; }
+.card blockquote { margin: .4rem 0; font-family: Georgia, serif; }
+.tag { display: inline-block; margin: 0; padding: .1rem .55rem; border-radius: .3rem; font-size: .88rem; font-weight: 600; }
+.jump { margin-top: .4rem; padding: .2rem .6rem; font-size: .9rem; }
+.bad .tag, mark.bad { background: var(--bad-tint); color: var(--bad); }
+.partly .tag, mark.partly { background: var(--partly-tint); color: var(--partly); }
+.check .tag, mark.check { background: var(--check-tint); color: var(--check); }
+.unknown .tag, mark.unknown { background: var(--unknown-tint); color: var(--unknown); }
+.fine .tag, mark.fine { background: var(--fine-tint); color: var(--fine); }
+mark { padding: 0 .15rem; border-radius: .2rem; }
+mark.bad, mark.partly, mark.check { font-weight: 600; }
+mark.now { outline: 3px solid var(--accent); }
+details > summary { margin: .4rem 0 .8rem; cursor: pointer; font-weight: 600; }
+footer { margin-top: 3rem; padding-bottom: 3rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .95rem; }
+footer h2 { color: var(--ink); }
+footer li { margin: .35rem 0; max-width: 52rem; }
+footer p { max-width: 52rem; }
+@media (max-width: 52rem) {
+  #columns { grid-template-columns: minmax(0, 1fr); }
+  #document { position: static; max-height: 60vh; }
+}
+@media print {
+  #input, .jump, footer ul { display: none; }
+  #document { position: static; max-height: none; }
+}

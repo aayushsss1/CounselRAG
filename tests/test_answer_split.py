@@ -1,7 +1,7 @@
 from datetime import date
 
 from counselrag.evals.key import Case, Finder, build_entries, divide, is_mentioned, seen_groups
-from counselrag.evals.table import Listed, Row
+from counselrag.ingest.official_table import Listed, Row
 
 CASES = [
     Case("1900-001", "ALPHA v. BETA", date(1900, 1, 2), "800 U.S. 1"),

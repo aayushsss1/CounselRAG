@@ -1,7 +1,9 @@
-"""Read the official table of overruled decisions, the starting point for the answer key.
+"""Read the official table of overruled decisions.
 
-The table is part of the Constitution Annotated (2022), published by the Government
-Publishing Office. Nothing here prints its entries: most of them are sealed test answers.
+The table is part of the Constitution Annotated (2022), published by the Government Publishing
+Office. It is used in two places: to make the benchmark's answers, and for the "Check a brief"
+page. The code that builds the graph or answers questions may not import it. Nothing here prints
+its entries, because most of them are answers in the benchmark's test part.
 """
 
 import re

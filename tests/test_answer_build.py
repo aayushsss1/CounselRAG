@@ -15,7 +15,7 @@ from counselrag.evals.build import (
     settle,
 )
 from counselrag.evals.key import Case, Finder
-from counselrag.evals.table import Listed, Row
+from counselrag.ingest.official_table import Listed, Row
 
 ITEMS = [
     {"item": "0001", "kind": "overruled", "case_id": "a", "name": "Alpha v. Beta",

@@ -25,3 +25,7 @@ __pycache__/
 # Machine files
 .DS_Store
 .claude/
+
+# The page's data is built, and published with the site only. overruled.json lists answers of the
+# benchmark's test part, so it must not lie around where the extractor is written.
+/web/data/

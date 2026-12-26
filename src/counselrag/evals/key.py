@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from ..ingest.match import cite_key, same_name
-from .table import Listed, Row
+from ..ingest.official_table import Listed, Row
 
 
 @dataclass(frozen=True)
