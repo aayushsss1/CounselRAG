@@ -6,6 +6,7 @@ sees is exactly what the opinion says at that place.
 
 import hashlib
 import json
+import re
 from collections.abc import Collection, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
@@ -37,7 +38,7 @@ class Case:
     name: str
     citation: str
     decided: date
-    citations: tuple[str, ...]
+    citations: tuple[str, ...]  # all that are known, with the one above
 
 
 def _connect() -> duckdb.DuckDBPyConnection:
@@ -78,25 +79,31 @@ class Passages:
     def __init__(self, data: Path):
         self.folder = data / "passages"
         path = self.folder / "passages.parquet"
-        self._fingerprint = hashlib.sha256(path.read_bytes()).hexdigest()
+        sources = [data / "clean" / "cases.parquet", data / "clean" / "opinions.parquet"]
+        self._fingerprint = _fingerprint([path, *sources])
         table = pq.read_table(path)
         self.ids = table["passage_id"].to_pylist()
         self.opinion_ids = table["opinion_id"].to_pylist()
         self.case_ids = table["case_id"].to_pylist()
         self._starts, self._ends = table["start"].to_pylist(), table["end"].to_pylist()
 
-        self._opinions = str(data / "clean" / "opinions.parquet")
+        self._opinions = str(sources[1])
         self._db = _connect()
         opinions = self._db.execute(
             "select opinion_id, type, text_version from read_parquet($p)", {"p": self._opinions}
         ).fetchall()
         self.types = {i: OPINION_TYPES.get(kind, UNKNOWN_TYPE) for i, kind, _ in opinions}
         cases = self._db.execute(
-            """select scdb_id, name, coalesce(nullif(us_cite, ''), sct_cite), decided, citations
-               from read_parquet($p)""",
-            {"p": str(data / "clean" / "cases.parquet")},
+            """select scdb_id, name, coalesce(nullif(us_cite, ''), sct_cite), decided, us_cite,
+               sct_cite, citations from read_parquet($p)""",
+            {"p": str(sources[0])},
         ).fetchall()
-        self.cases = {i: Case(*about, tuple(citations)) for i, *about, citations in cases}
+        # The list of citations comes from the opinions and lacks the U.S. one of many decisions
+        # after 2010. The other two come from SCDB.
+        self.cases = {
+            i: Case(*about, tuple(dict.fromkeys(filter(None, [us, sct, *citations]))))
+            for i, *about, us, sct, citations in cases
+        }
 
         versions = [table[v].unique().to_pylist() for v in ("text_version", "passage_version")]
         if versions != [list({version for *_, version in opinions}), [PASSAGE_VERSION]]:
@@ -129,14 +136,14 @@ class Passages:
     ) -> np.ndarray:
         """Which passages a search may return: true or false for every row.
 
-        ``before`` leaves out decisions of that same day too. A year alone means its first day,
-        also as a number, which would otherwise be read as a count of days.
+        ``before`` leaves out decisions of that same day too.
         """
         rows = np.ones(len(self), bool)
         if case_ids is not None:
+            case_ids = [case_ids] if isinstance(case_ids, str) else case_ids
             rows &= np.isin(self._case, [self._number.get(case_id, -1) for case_id in case_ids])
         if before is not None:
-            rows &= self._decided < np.datetime64(str(before), "D")
+            rows &= self._decided < np.datetime64(_day(before), "D")
         return rows
 
     def texts(self, rows: Sequence[int]) -> list[str]:
@@ -159,3 +166,26 @@ class Passages:
             kind = self.types[self.opinion_ids[row]]
             lines.append(f"{name}, {case.citation} ({case.decided.year}), {kind}")
         return lines
+
+
+def _fingerprint(files: Sequence[Path]) -> str:
+    """The indexes hold names, citations and texts, so a change in any of these files counts."""
+    hashes = []
+    for path in files:
+        with path.open("rb") as file:
+            hashes.append(hashlib.file_digest(file, "sha256").hexdigest())
+    return " ".join(hashes)
+
+
+def _day(before: date | str | int) -> date:
+    """A year alone means its first day. Anything that is not a date is refused, because a limit
+    that is misread would let later decisions through without a word."""
+    if isinstance(before, date):
+        return before
+    text = str(before)
+    try:
+        return date.fromisoformat(f"{text}-01-01" if re.fullmatch(r"\d{4}", text) else text)
+    except ValueError:
+        raise ValueError(
+            f"before must be a year or a date such as 1954-05-17, not {text!r}"
+        ) from None

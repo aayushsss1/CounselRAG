@@ -58,7 +58,7 @@ def data(tmp_path):
     clean.mkdir()
     cases = [
         {"scdb_id": i, "name": name, "decided": day, "us_cite": cite, "sct_cite": "",
-         "citations": [cite]}
+         "citations": [] if i == "d" else [cite]}  # as in the real table, where some lack their own
         for i, name, day, cite in CASES
     ]  # fmt: skip
     opinions = [
@@ -121,12 +121,30 @@ def test_case_ids_keep_to_those_decisions(search):
     assert search.search_passages("licence for a ferry", case_ids=["unheard of"]) == []
 
 
-@pytest.mark.parametrize("before", [date(1970, 5, 1), "1970-05-01", "1970", 1970])
+def test_one_case_id_can_be_plain_text(search):
+    assert names(search.search_passages("licence for a ferry", case_ids="a")) == ["ALPHA"] * 4
+    assert search.search_passages("licence for a ferry", case_ids="ab") == []  # not "a" and "b"
+
+
+@pytest.mark.parametrize("before", [date(1970, 5, 1), "1970-05-01", "19700501", "1970", 1970])
 def test_before_never_lets_a_later_decision_through(search, before):
     for query in ("Zeta v. Eta, 704 U.S. 40", "Delta v. Epsilon", "ferry", "permit for ships"):
         found = search.search_passages(query, before=before)
         assert found and all(p.decided < date(1970, 5, 1) for p in found)
     assert search.search_passages("ferry", case_ids=["d"], before=before) == []
+
+
+@pytest.mark.parametrize("before", ["", "today", "1970-13-01", "May 1970", 197, 1970.5, True])
+def test_a_date_limit_that_makes_no_sense_is_refused(search, before):
+    """If it were ignored, later decisions would slip in without a word."""
+    with pytest.raises(ValueError, match="before"):
+        search.search_passages("ferry", before=before)
+
+
+def test_a_decision_is_found_by_a_citation_that_only_scdb_has(passages):
+    by_word, by_meaning = Keywords.load(passages), Vectors.load(passages, "stand-in", Embedder())
+    for search in (Search(passages, by_word), Search(passages, vectors=by_meaning)):
+        assert names(search.search_passages("a ferry, 704 U.S. 40"))[0] == "ZETA"
 
 
 def test_each_part_works_alone(passages):
@@ -194,6 +212,15 @@ def test_an_index_of_other_passages_is_refused(passages, data):
         Keywords.load(Passages(data))
     with pytest.raises(ValueError, match="other passages"):
         next(vectors.build(Passages(data), "stand-in", Embedder()))
+
+
+def test_an_index_made_with_other_names_is_refused(passages, data):
+    """The indexes hold the names and citations too, not only the passages."""
+    cases = data / "clean" / "cases.parquet"
+    rows = pq.read_table(cases).to_pylist()
+    pq.write_table(pa.Table.from_pylist([{**row, "name": "NEW v. NAME"} for row in rows]), cases)
+    with pytest.raises(ValueError, match="other passages"):
+        Keywords.load(Passages(data))
 
 
 def test_passages_of_an_older_text_are_refused(data):
