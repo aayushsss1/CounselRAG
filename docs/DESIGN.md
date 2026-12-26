@@ -227,14 +227,68 @@ A first test on 42 known pairs showed how much the wording varies:
 | "overrul-" near a citation or the case name | 22 of 42 (52%) |
 | Wider wording near either | 34 of 42 (81%) |
 
-These are ceilings on what a classifier could then find. The method is:
+These are ceilings on what a classifier could then find.
 
-1. Find candidate passages in the Court's opinion using wide wording ("overrule", "disapprove", "no longer controlling", "reject" and similar) near a case name or a citation.
-2. Classify a full paragraph with an open-weight local model, never Claude, because Claude is a system under test: does *this* Court overrule *that* case, now? Reject "we decline to overrule", "respondent asks us to overrule" and descriptions of past overrulings.
-3. Separately collect later descriptions such as "*X*, overruled by *Y*". **This is a main input, not a cross-check**, because later opinions often state plainly what the original left implicit.
-4. Merge the two signals, keep both sources of evidence, and require the overruled case to be older.
+**How it works** (`python -m counselrag.graph.overrulings`):
 
-Some opinions, such as *Payne v. Tennessee*, contain long lists of overruled cases. Recall is therefore reported with and without later descriptions, and without those list opinions. Descriptions that come from a dissent, or from text of unknown type, are marked.
+1. Every decision that an opinion names gets a token, so "Smith v. Jones, 700 U. S. 1, 5 (1950)" becomes `§1§`. This includes bare names such as "Smith" once the case has been cited.
+2. **Rules read the clear sentences**: "§1§, overruled by §2§", "we overrule §1§", "in §2§ the Court overruled §1§". They leave out wishes, refusals, questions, quotations, rulings on motions and objections, and what a statute or another court did.
+3. **A small model reads the sentences that only point back**, such as "both cases were wrong, and they are now overruled". The rules have already settled who overruled something, and when. The model sees the passage with a letter before each older decision, and picks the letters that "they" stands for. It is Qwen3.5 4B on this computer, never Claude, because Claude is a system under test. A pick counts if the model gives the letter a chance of at least 0.7.
+4. A link needs both decisions. The overruled one must be older, and the overruling one no later than the opinion that says so. Later descriptions count as much as the overruling opinion itself, because they often state plainly what the original left implicit. Each link keeps its sentence as evidence.
+
+**Development results** (25 December 2026, before the key was sealed). 9,447 opinions contain "overrule" or "no longer". 8,598 of them also cite another decision that was matched, and 457 of those belong to test decisions and were skipped. In the other 8,141 the rules found 136 clear statements, and the model answered 35 questions in about a second each. Together that gave 76 pairs of decisions.
+
+| | Result |
+|---|---|
+| Development cases with the right overruling decision | 53 of 88 (60%, interval 50% to 70%) |
+| Of these, found in the overruling opinion itself | 34 |
+| Found by the rules alone | 44 of 88 (50%) |
+| The 40 cases that shaped the search wording | 22 of 40 (55%) |
+| The other development cases | 31 of 48 (65%) |
+
+The key follows the official table, which does not credit *Brown* with overruling *Plessy*. With that known correction it is 54 of 88.
+
+**So recall misses the 0.80 that checkpoint 1 asks for.** The official check needs the sealed key and the random sample of 1,000 decisions. While these rules choose what the model sees, no better model could pass 60 of 88, counting *Plessy*. In the other 28 cases, no sentence says it in a form that the rules or the model get to see:
+
+| What the overruling decision's opinions contain | Cases |
+|---|---|
+| The old case is named, but never in a sentence with "overrule" | 11 |
+| Both in one sentence, but not as a plain statement by the Court | 7 |
+| None of the search words anywhere | 5 |
+| No link to the old case, because the citation was not recognized or the Court's opinion is missing | 5 |
+
+In at least 18 of the 28 the old case is named in the text. A different way of choosing passages could reach those, so this is a limit of the method and not of the data.
+
+**Precision: 73 of 76 pairs are right** (96%, interval 89% to 99%, counting the arguable one as wrong). Pairs in the key count as right.
+
+| Found by | In the key | Outside it, right | Arguable | Wrong |
+|---|---|---|---|---|
+| Rules only | 40 | 16 | 0 | 1 |
+| Rules and model | 5 | 0 | 0 | 0 |
+| Model only | 9 | 3 | 1 | 1 |
+
+Of the 22 pairs outside the key, 13 were read by Claude while working on the extractor. The passages of the other 9 also name a test decision, so a separate Claude agent read them and reported totals only. That mattered: before the last fix it found 6 wrong links among 14, where the 13 open ones had only 1. Five came from one sentence, in which a rule took a whole list of citations as overruled.
+
+These numbers are kinder than a test would be. The rules and the cutoff were improved by reading development links, so both recall and precision were tuned on them. No lawyer checked the judgments. The first fair measurement comes from the test decisions, after registration.
+
+**What was tried:**
+
+- **The form of the question mattered more than the size of the model.** On 32 sentences with 37 overruled decisions:
+
+  | Model and question | Right | Wrong | Missed |
+  |---|---|---|---|
+  | Qwen2.5 7B, yes or no for each decision, at least 0.5 | 35 | 59 | 2 |
+  | Qwen2.5 7B, pick from a list | 29 | 10 | 8 |
+  | Qwen3.5 4B, pick from a list | 32 | 11 | 5 |
+  | Qwen3.5 4B, pick from a list, at least 0.7 | 31 | 4 | 6 |
+
+  Asked yes or no, the 4B model almost never said yes. The sentences are 31 about development cases and one other. Claude wrote down the right answers by reading them, after it had seen some answers of the 7B model. The cutoff was chosen on these same sentences, and they were collected with an earlier version of the rules.
+- **Names hidden.** With "Decision 1" in place of the names (`--masked`), the program also finds 53 development cases, 52 of them the same. The model itself picks 14 pairs from the key with names and 12 without, 11 of them the same. So there is no sign that it depends on knowing famous cases, but with so few picks this is a weak test.
+- **Wider wording.** "Repudiated", "abandoned", "departed from" and similar words were tried as search words for the rules and the model. They added thousands of sentences and next to no new development case. That does not contradict the 81% in the first table: a passage within reach is not yet a sentence that says who overruled whom. "No longer good law", "no longer adhere to" and similar words added three cases, and are used.
+- **Sentences that do not name the later decision**, such as "§1§ has long been overruled", are left out. They could have added at most 7 development cases. Where the model had to say which decision was meant, it said yes to most decisions nearby, and of the 9 clear sentences outside the key that were read, 2 were right.
+- **Separate opinions** count when they describe an earlier overruling, or when a justice joins the Court in overruling a case. "Today the Court overrules §1§" does not count, because in a dissent it is mostly an accusation.
+
+**What skipping costs.** Later opinions often state plainly what the original left implicit. Those that belong to test decisions are not read yet, so some development cases may be missed for that reason only. A sentence that also names a test decision, in full or by its short name, is used, but its text is not stored or shown. Where the model picks a test decision, the pick is dropped.
 
 SCDB's altered-precedent flag is **not** used here. It marks nearly every overruling decision in the answer key, so using it would hand the extractor most of the answer.
 
@@ -366,6 +420,7 @@ Every model gets these definitions in the same words. They are fixed and publish
 
 - **Small candidates:** Granite 4.2 3B and 8B, Qwen3-4B and Qwen3.5 4B, all Apache-2.0. **One is named as the primary model before registration**, chosen on development questions. A second is exploratory.
 - **Frontier:** Claude Opus 5.6, with the effort level reported and a small effort sweep on development questions.
+- **Reading model for the graph:** Qwen3.5 4B also finds what "it" and "they" refer to when the graph is built (see "Finding overruling links"). Every system that uses the graph gets the same links.
 - **Historical baseline:** the original fine-tuned Gemma 2B, on development questions only.
 - **Tuning effort:** each model gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged.
 
@@ -502,7 +557,7 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 | **2** | Is the frontier run affordable? | A 20-question pilot | The projected total fits the budget and the owner approves it | Shrink the frontier subset or drop conditions |
 | **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
 
-**Checkpoint 1 may well fail.** Simple rules reached 81% of pairs within 600 characters, before any classifier. The fallback is a real plan and still a useful result.
+**Checkpoint 1 will probably fail on recall.** On development cases it is 0.60 so far (see "Finding overruling links"). The fallback is a real plan and still a useful result.
 
 ## Demo
 
@@ -543,6 +598,18 @@ Each step is one pull request, reviewed separately for engineering and, where it
 13. Full demo, results, dataset card and poster.
 
 The [CS&Law 2027 poster](https://computersciencelaw.org/2027-cfp/) deadline is 9 February 2027. It accepts work in progress. After step 6 a submission would have development results only, and would say so.
+
+## Log
+
+Changes and slips since version 3, as rule 6 above asks.
+
+- **2026-12-25, slip.** Early trial scripts ran the extraction rules over all opinions, including those of test decisions. They printed totals only, and nothing about test decisions was scored or used to change a rule. The program now has to be told which decisions to leave out.
+- **2026-12-25, slip.** Work on the extractor began before the answer key was sealed, because the owner's review of the labels was still open. The groups were already drawn, and only development cases were scored. Until sealing, a case that is seen by accident can still move to development, but never the other way.
+- **2026-12-25, change.** The extraction method in this document is new. The earlier plan was to find passages by wide wording and to let a model classify each of them.
+- **2026-12-25, change to a rule.** Checkpoint 1 allows three attempts, to stop repeated tuning on the same 88 cases. That limit was not kept in spirit: while the extractor was written, scores on these cases were looked at roughly 50 times. The three attempts now count from the sealing of the key. The development score should be read as a tuned score, and only the test decisions can give a fair one.
+- **2026-12-25, correction.** The first version of this section said 51 of 88, and that no change to the model could close the gap. An independent review found that names such as "Beta Co. v. Baker" were cut in half, that some rules took the wrong case from a sentence, and that the second claim was not shown. A second look found four more kinds of sentence that the rules read wrongly. Fixing those changed none of the 76 pairs. The numbers above come from the corrected program.
+- **2026-12-25, exception.** To find the cause of the five wrong links described above, the author looked at the grammar of two sentences that also name a test decision. Every name and content word was blanked out, so only words such as "overruling", "and" and the punctuation were visible.
+- **2026-12-25, change.** One example that was read to improve the rules named a test case, so that case moved to development. Since then the program hides such passages, and a script checks every text that was read. The script names the sealed files, so it is kept beside the key and not in this repository.
 
 ## Licence, budget and review
 
