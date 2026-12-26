@@ -115,10 +115,10 @@ def main() -> None:
     keywords = Keywords.load(passages)
     print(f"{args.model}, {args.reranker}, {sample.sum():,} passages")
     for name, search in {
-        "keywords": Search(passages, [keywords]),
-        "vectors": Search(passages, [vectors], citations_first=False),
-        "merged": Search(passages, [keywords, vectors]),
-        "reranked": Search(passages, [keywords, vectors], reranker),
+        "keywords": Search(passages, keywords),
+        "vectors": Search(passages, vectors=vectors, citations_first=False),
+        "merged": Search(passages, keywords, vectors),
+        "reranked": Search(passages, keywords, vectors, reranker),
     }.items():
         found = score(passages, search, asked, sample)
         print(f"{name:9}", *(f"{kind} {value:.2f} " for kind, value in found.items()), flush=True)

@@ -151,7 +151,7 @@ class Passages:
         return [opinions[self.opinion_ids[n]][self._starts[n] : self._ends[n]] for n in rows]
 
     def headings(self, rows: Sequence[int]) -> list[str]:
-        """A passage rarely names its own decision, so the models read this line above it."""
+        """A passage rarely names its own decision, so this line is embedded with it."""
         lines = []
         for row in rows:
             case = self.cases[self.case_ids[row]]

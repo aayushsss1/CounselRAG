@@ -82,9 +82,7 @@ def passages(data):
 
 @pytest.fixture
 def search(passages):
-    return Search(
-        passages, [Keywords.load(passages), Vectors.load(passages, "stand-in", Embedder())]
-    )
+    return Search(passages, Keywords.load(passages), Vectors.load(passages, "stand-in", Embedder()))
 
 
 def names(found):
@@ -132,35 +130,37 @@ def test_before_never_lets_a_later_decision_through(search, before):
 
 
 def test_each_part_works_alone(passages):
-    by_word = Search(passages, [Keywords.load(passages)])
-    by_meaning = Search(passages, [Vectors.load(passages, "stand-in", Embedder())])
+    by_word = Search(passages, Keywords.load(passages))
+    by_meaning = Search(passages, vectors=Vectors.load(passages, "stand-in", Embedder()))
     question = "licence for a boat"  # one decision says only "permit" and "ships"
     assert "ZETA" not in names(by_word.search_passages(question, before="1981"))
     assert "ZETA" in names(by_meaning.search_passages(question, before="1981"))
 
 
-def test_the_reranker_has_the_last_word(passages):
-    words_only, reranked = (
-        Search(passages, [Keywords.load(passages)], reranker) for reranker in (None, Reranker())
+def test_the_reranker_changes_the_order(passages):
+    by_meaning = Vectors.load(passages, "stand-in", Embedder())
+    plain, reranked = (
+        Search(passages, vectors=by_meaning, reranker=reranker).search_passages(
+            "a permit for ships"
+        )
+        for reranker in (None, Reranker())
     )
-    question = "We follow Alpha v. Beta, 701 U.S. 10 (1950)."
-    assert names(words_only.search_passages(question))[0] == "ZETA"
-    assert reranked.search_passages(question)[0].text == OPINIONS[1][3]
+    assert plain[0].text != OPINIONS[1][3] == reranked[0].text
 
 
-def test_a_cited_decision_comes_before_one_with_a_similar_name(passages):
-    """The stand-in reranker likes the short dissent best, but it asks for another decision."""
-    question = "ferry, 703 U.S. 30"
+def test_a_cited_decision_comes_before_one_that_the_reranker_prefers(passages):
+    by_meaning = Vectors.load(passages, "stand-in", Embedder())
     plain, corrected = (
-        Search(passages, [Keywords.load(passages)], Reranker(), citations_first=on)
+        Search(passages, vectors=by_meaning, reranker=Reranker(), citations_first=on)
         for on in (False, True)
     )
+    question = "a ferry, 703 U.S. 30"
     assert names(plain.search_passages(question))[0] == "ALPHA"
     assert names(corrected.search_passages(question))[0] == "DELTA"
 
 
 def test_a_question_without_known_words_has_no_keyword_answer(passages):
-    alone = Search(passages, [Keywords.load(passages)])
+    alone = Search(passages, Keywords.load(passages))
     assert alone.search_passages("") == alone.search_passages("xyzzy the of") == []
 
 

@@ -8,14 +8,12 @@ from .words import WORDS_VERSION, citations, words
 
 
 def build(passages: Passages) -> None:
-    """Index every passage together with the name, year and citations of its own decision."""
-    about = {
-        case_id: [
-            *words(f"{case.name} {case.decided.year}"),
-            *sorted(citations(" ; ".join(case.citations))),
-        ]
-        for case_id, case in passages.cases.items()
-    }
+    """Index every passage together with the name, year and citations of its own decision, the
+    way another opinion would cite it. Citations in books that nobody cites are left out."""
+    about = {}
+    for case_id, case in passages.cases.items():
+        known = [citation for citation in case.citations if citations(citation)]
+        about[case_id] = words(" ; ".join([case.name, str(case.decided.year), *known]))
     numbers: dict[str, int] = {}
     contents = []
     for start in range(0, len(passages), 10_000):

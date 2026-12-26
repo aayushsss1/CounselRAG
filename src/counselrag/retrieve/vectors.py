@@ -12,7 +12,7 @@ PART = 4096  # passages in one file, about a minute of work
 
 
 def with_headings(passages: Passages, rows: Sequence[int]) -> list[str]:
-    """What the models read."""
+    """What the model reads."""
     both = zip(passages.headings(rows), passages.texts(rows), strict=True)
     return [f"{heading}\n{text}" for heading, text in both]
 

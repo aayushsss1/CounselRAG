@@ -1,8 +1,8 @@
 """Find the passages that answer a question best: ``search_passages``.
 
 Keyword search is strong on names and citations, vector search on meaning. Their two lists are
-merged. Then a model reads the question together with each passage and puts the best on top.
-Each part can be left out, so that its worth can be measured.
+merged, and then a model reads the question together with each of the best passages. Each part
+can be left out, so that its worth can be measured.
 """
 
 from collections import Counter, defaultdict
@@ -16,7 +16,7 @@ import numpy as np
 from .keywords import Keywords
 from .models import Embedder, Reranker
 from .store import Passages
-from .vectors import Vectors, with_headings
+from .vectors import Vectors
 from .words import citations
 
 RESULTS = 4  # passages in one answer, so that one search cannot use up the reading budget
@@ -50,19 +50,20 @@ class Search:
     def __init__(
         self,
         passages: Passages,
-        searches: Sequence[Keywords | Vectors],
+        keywords: Keywords | None = None,
+        vectors: Vectors | None = None,
         reranker: Reranker | None = None,
         citations_first: bool = True,
     ):
-        self._passages, self._searches, self._reranker = passages, searches, reranker
-        self._citations_first = citations_first
+        self._passages, self._keywords, self._vectors = passages, keywords, vectors
+        self._reranker, self._citations_first = reranker, citations_first
 
     @classmethod
     def open(cls, data: Path, embedder: str, reranker: str) -> "Search":
         """The full search, from the indexes that ``counselrag.retrieve.build`` made."""
         passages = Passages(data)
         vectors = Vectors.load(passages, embedder, Embedder(embedder))
-        return cls(passages, [Keywords.load(passages), vectors], Reranker(reranker))
+        return cls(passages, Keywords.load(passages), vectors, Reranker(reranker))
 
     def search_passages(
         self,
@@ -91,26 +92,29 @@ class Search:
 
     def rank(self, query: str, allowed: np.ndarray) -> list[int]:
         """The rows of up to 50 passages, the best first."""
-        rankings = [
+        by_word, by_meaning = (
             self._spread(search.search(query, allowed, _DEPTH), RESULTS)[:_CANDIDATES]
-            for search in self._searches
-        ]
-        rows = merge(rankings)[:_CANDIDATES]
+            if search
+            else []
+            for search in (self._keywords, self._vectors)
+        )
+        rows = merge([by_word, by_meaning])[:_CANDIDATES]
+        texts = dict(zip(rows, self._passages.texts(rows), strict=True))
         if self._reranker and rows:
-            scores = self._reranker.scores(query, with_headings(self._passages, rows))
-            rows = [rows[n] for n in np.argsort(-scores, kind="stable")]
+            scores = self._reranker.scores(query, list(texts.values()))
+            reranked = [rows[n] for n in np.argsort(-scores, kind="stable")]
+            # The reranker sees what a passage says but not whose it is, and it gives names little
+            # weight. Keyword search knows both, so its order counts once more.
+            rows = merge([reranked, [row for row in by_word if row in texts]])
         if self._citations_first and (cited := citations(query)):
-            rows = self._with_citations_first(rows, cited)
+            rows.sort(key=lambda row: -len(cited & self._citations(row, texts[row])))
         return self._spread(rows, _PER_DECISION)
 
-    def _with_citations_first(self, rows: list[int], cited: set[str]) -> list[int]:
-        """Models that compare meaning often prefer a decision with a similar name. A passage
-        with the citation that was asked for, or of that decision itself, is a better answer."""
-        shared = {}
-        for row, text in zip(rows, self._passages.texts(rows), strict=True):
-            own = self._passages.cases[self._passages.case_ids[row]].citations
-            shared[row] = len(cited & citations(" ; ".join([*own, text])))
-        return sorted(rows, key=lambda row: -shared[row])
+    def _citations(self, row: int, text: str) -> set[str]:
+        """What a passage cites, and the citations of its own decision. A model that compares
+        meaning does not see that these numbers matter more than a similar name."""
+        own = self._passages.cases[self._passages.case_ids[row]].citations
+        return citations(" ; ".join([*own, text]))
 
     def _spread(self, rows: Iterable[int], most: int) -> list[int]:
         """Put the best few passages of each decision before the rest of them.
