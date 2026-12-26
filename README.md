@@ -35,7 +35,8 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Supreme Court data pipeline | Done |
 | Answer key: every label read by at least two AI readers, now with the owner for review | In progress |
 | Test questions: templates written, waiting for the sealed answer key | In progress |
-| Citation and overruling extraction | Planned |
+| Citations between decisions, found and matched | In review |
+| Overruling extraction | Planned |
 | Graph and tools | Planned |
 | "Check a brief" demo, in the browser | Planned |
 | Benchmark and results | Planned |
@@ -70,6 +71,14 @@ pytest
 It checks those two files, downloads the opinions from [COLD Cases](https://huggingface.co/datasets/harvard-lil/cold-cases), and writes two tables to `data/clean`: 28,694 decisions and their opinions. Each opinion is marked as the Court's, a concurrence or a dissent, or as unclear when the text does not say (about 4% of opinions). It downloads about 32 GB, a few files at a time, and keeps about 550 MB.
 
 The Supreme Court Database is free for non-commercial use. It is not covered by this project's licence, and none of its data is in this repository.
+
+### Building the citation graph
+
+```bash
+python -m counselrag.graph.build
+```
+
+This finds the citations in every opinion, decides which decision each one means, and writes the links to `data/graph`. It takes several minutes. After a change to the matching rules, `--relink` repeats only the second half.
 
 ### Building the benchmark
 
