@@ -74,6 +74,14 @@ def cite_key(citation: str) -> tuple[int, str, int] | None:
     return int(found[1]), reporter, int(found[3])
 
 
+def right_series(citations: Iterable[str], decided: date) -> list[str]:
+    """The second series of the Lawyers' Edition began in October 1956. The source also names it
+    for 910 older rows, which gave *Brown v. Board of Education* a citation from 1988."""
+    if decided >= date(1956, 10, 1):
+        return list(citations)
+    return [re.sub(r"L\. ?Ed\. ?2d", "L. Ed.", x) for x in citations]
+
+
 @cache
 def _words(party: str) -> tuple[frozenset[str], frozenset[str]]:
     """The distinctive words in a party's name, and the common ones."""

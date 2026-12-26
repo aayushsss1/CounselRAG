@@ -664,6 +664,7 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-25, exception.** To find the cause of the five wrong links described above, the author looked at the grammar of two sentences that also name a test decision. Every name and content word was blanked out, so only words such as "overruling", "and" and the punctuation were visible.
 - **2026-12-25, change.** One example that was read to improve the rules named a test case, so that case moved to development. Since then the program hides such passages, and a script checks every text that was read. The script names the sealed files, so it is kept beside the key and not in this repository.
 - **2026-12-26, correction.** An independent review of "Check a brief" found one overruled decision that was shown as not overruled, because the official table prints the wrong page for it, and invented names that passed unnoticed when the name was written in short form. Both are fixed, and the build and `measure.mjs` now look for such cases.
+- **2026-12-26, correction.** The source gives 910 rows from before October 1956 a citation in "L. Ed. 2d", a series that did not exist yet. They now have "L. Ed.". In the graph this added 3 links to 307,292 and removed none, and 901 decisions can now be found by that citation.
 
 ## Licence, budget and review
 
