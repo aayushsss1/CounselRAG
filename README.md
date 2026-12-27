@@ -41,6 +41,7 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Text search, the baseline the graph has to beat | Keyword and vector search done, models not chosen yet |
 | The loop in which a model answers questions with these tools, and the scoring | Working, tried on development cases only |
 | ["Check a brief"](#check-a-brief), in the browser | Built, not online yet |
+| Fine-tuned small model and a ready-made legal model, [to compare training with tools](docs/DESIGN.md#fine-tuned-models) | Planned |
 | Benchmark and results | Planned |
 
 ## Limits
