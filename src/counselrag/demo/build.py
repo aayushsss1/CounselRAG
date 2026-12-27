@@ -17,15 +17,13 @@ import duckdb
 
 from ..ingest import official_table
 from ..ingest.fetch import download
-from ..ingest.match import same_name
+from ..ingest.match import right_series, same_name
 from ..ingest.official_table import Row, read_pdf
 from ..ingest.sources import CUTOFF
 from . import volumes
 
 LONG = 3000  # characters. An uncited row this long is a decision, and a shorter one an order.
 LAST_VOLUME = 591  # of the U.S. Reports. Higher numbers in the source are mistakes.
-# The second series of the Lawyers' Edition starts here. The source also gives it to 910 older rows.
-SECOND_SERIES = date(1956, 10, 1)
 _CITE = re.compile(r"(\d+) (U\.S\.|S\. Ct\.|L\. Ed\.(?: 2d)?) (\d+)")
 _SHORT = {"U.S.": "", "S. Ct.": "S", "L. Ed.": "L", "L. Ed. 2d": "M"}
 
@@ -38,13 +36,13 @@ def case_lines(rows: Iterable[tuple[str, date, list[str]]]) -> list[str]:
     lines = []
     for name, decided, citations in rows:
         found = defaultdict(set)
-        for cite in citations:
+        # A date that is only a year is one of 2014, and needs no correction.
+        known = right_series(citations, decided) if isinstance(decided, date) else citations
+        for cite in known:
             if m := _CITE.fullmatch(cite):
                 if m[2] == "U.S." and not 1 <= int(m[1]) <= LAST_VOLUME:
                     continue
-                old = isinstance(decided, date) and decided < SECOND_SERIES
-                reporter = "L. Ed." if old and m[2] == "L. Ed. 2d" else m[2]
-                found[_SHORT[reporter]].add((int(m[1]), int(m[3])))
+                found[_SHORT[m[2]]].add((int(m[1]), int(m[3])))
         others = [f"{v}{kind}{p}" for kind in "SLM" for v, p in sorted(found[kind])]
         name = " ".join(name.replace("|", " ").split())
         for volume, page in sorted(found[""]) or ([(0, 0)] if others else []):

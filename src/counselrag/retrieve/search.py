@@ -82,13 +82,14 @@ class Search:
         query: str,
         case_ids: Collection[str] | None = None,
         before: date | str | int | None = None,
+        most: int = RESULTS,
     ) -> list[Found]:
-        """At most four passages, the best first.
+        """At most four passages, the best first, unless ``most`` says otherwise.
 
         ``case_ids`` keeps to these decisions. ``before`` keeps to decisions made before that
         day, so nothing later can slip in.
         """
-        rows = self.rank(query, self._passages.allowed(case_ids, before))[:RESULTS]
+        rows = self.rank(query, self._passages.allowed(case_ids, before))[:most]
         found = []
         for row, text in zip(rows, self._passages.texts(rows), strict=True):
             case_id = self._passages.case_ids[row]

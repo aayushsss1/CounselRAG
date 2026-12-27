@@ -16,7 +16,7 @@ from ..graph.citations import _NAMES, normal_key
 
 # Raise it when the rules change, because the index depends on them. That includes the rules
 # imported from ``graph``: nothing else notices when those change.
-WORDS_VERSION = 2
+WORDS_VERSION = 3
 
 # Left out because nearly every passage has them. "No", "not" and "over" can matter, so they stay.
 _COMMON = set(

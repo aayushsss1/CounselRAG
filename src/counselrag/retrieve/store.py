@@ -18,6 +18,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ..ingest.match import right_series
 from .passages import PASSAGE_VERSION, split
 
 SCHEMA = pa.schema([
@@ -101,8 +102,13 @@ class Passages:
         # The list of citations comes from the opinions and lacks the U.S. one of many decisions
         # after 2010. The other two come from SCDB.
         self.cases = {
-            i: Case(*about, tuple(dict.fromkeys(filter(None, [us, sct, *citations]))))
-            for i, *about, us, sct, citations in cases
+            i: Case(
+                name,
+                cite,
+                decided,
+                tuple(dict.fromkeys(filter(None, [us, sct, *right_series(citations, decided)]))),
+            )
+            for i, name, cite, decided, us, sct, citations in cases
         }
 
         versions = [table[v].unique().to_pylist() for v in ("text_version", "passage_version")]

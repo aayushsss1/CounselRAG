@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from counselrag.ingest.match import Row, cite_key, match, same_name
+from counselrag.ingest.match import Row, cite_key, match, right_series, same_name
 from counselrag.ingest.scdb import Decision
 
 
@@ -66,6 +66,12 @@ def test_incomplete_citations_have_no_key(text):
 )
 def test_same_name(a, b, expected):
     assert same_name(a, b) == expected
+
+
+def test_the_second_series_of_the_lawyers_edition_began_in_1956():
+    cites = ["347 U.S. 483", "98 L. Ed. 2d 873", "98 L. Ed. 873"]
+    assert right_series(cites, date(1954, 5, 17)) == [cites[0], cites[2], cites[2]]
+    assert right_series(cites, date(1956, 10, 1)) == cites
 
 
 def test_one_party_is_enough_only_with_the_same_date():

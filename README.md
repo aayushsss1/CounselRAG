@@ -38,7 +38,8 @@ The full plan, including what would prove us wrong, is in [docs/DESIGN.md](docs/
 | Citations between decisions, found and matched | Done |
 | Overruling extraction | Working. It names the right overruling decision for 53 of 88 development cases, and misses the target of 80%. [Why](docs/DESIGN.md#finding-overruling-links) |
 | Graph database and lookup tools | Done |
-| Text search, the baseline the graph has to beat | Keyword search done. Vector search built, models not chosen yet |
+| Text search, the baseline the graph has to beat | Keyword and vector search done, models not chosen yet |
+| The loop in which a model answers questions with these tools, and the scoring | Working, tried on development cases only |
 | ["Check a brief"](#check-a-brief), in the browser | Built, not online yet |
 | Benchmark and results | Planned |
 
@@ -127,6 +128,18 @@ node --test tests/web/check.test.js    # tests of the checking logic
 ```
 
 How well it works is measured in [the design](docs/DESIGN.md#demo). `web/data/overruled.json` lists answers of the benchmark, so don't open it if you want to be tested.
+
+### Asking a model
+
+With [Ollama](https://ollama.com) running and a model in it, such as `ollama pull qwen3.5:4b`, this answers a file of questions with the graph tools, and then scores the answers:
+
+```bash
+pip install -e ".[search]"
+python -m counselrag.evals.run --questions QUESTIONS.jsonl --condition graph --model qwen3.5:4b
+python -m counselrag.evals.report --questions QUESTIONS.jsonl data/runs/*.jsonl
+```
+
+Other conditions are `closed`, `single`, `text`, `list`, `citations` and `lookup`, explained in [the design](docs/DESIGN.md#conditions). Given several runs, the report also compares them. The question files are written once the answer key is sealed.
 
 ### Building the benchmark
 

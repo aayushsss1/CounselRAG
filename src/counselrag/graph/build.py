@@ -19,7 +19,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ..ingest.match import cite_key, same_name
+from ..ingest.match import cite_key, right_series, same_name
 from ..ingest.scdb import read_scdb
 from ..ingest.sources import CUTOFF
 from .cases import STRENGTH, CaseNode, Cases, link
@@ -77,7 +77,7 @@ def load_cases(raw: Path, clean: Path) -> list[CaseNode]:
         for d in read_scdb(path):
             if d.decided <= cutoff:
                 _, more = matched.get(d.scdb_id, (None, []))
-                known = keys([d.us_cite, d.sct_cite, *more])
+                known = keys([d.us_cite, d.sct_cite, *right_series(more, d.decided)])
                 size = int(sizes.get(d.scdb_id, 0))
                 nodes.append(CaseNode(d.scdb_id, d.name, d.decided, known, True, size))
     used = {row_id for row_id, _ in matched.values()}
@@ -86,7 +86,7 @@ def load_cases(raw: Path, clean: Path) -> list[CaseNode]:
         for key in node.keys:
             listed[key].append(node)
     for number, name, filed, citations, size in rows:
-        if number not in used and (known := keys(citations)):
+        if number not in used and (known := keys(right_series(citations, filed))):
             node = CaseNode(f"cl:{number}", name, filed, known, False, int(size))
             if not _is_copy(node, int(size), listed):
                 nodes.append(node)

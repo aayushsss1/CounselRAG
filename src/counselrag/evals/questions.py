@@ -38,7 +38,8 @@ The collection holds decisions of the U.S. Supreme Court through {AS_OF:%B} {AS_
 {AS_OF.year}. Answer for the date in the question, from the collection only. Questions may \
 contain a mistake. For questions about overruling, "status" is one of:
 - overruled: by that date the Court had overruled the decision
-- overruled_in_part: by that date the Court had overruled part of the decision
+- overruled_in_part: by that date the Court had overruled only part of the decision. Use this \
+only if something says so. If it is not clear whether all of it was overruled, use "overruled"
 - no_overruling_found: the collection contains or mentions the decision, and by that date \
 nothing in the collection overruled it
 - cannot_determine: the decision appears nowhere in the collection, or the date is after the \
