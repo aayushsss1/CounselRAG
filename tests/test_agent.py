@@ -12,7 +12,7 @@ from counselrag.agent import loop
 from counselrag.agent.lookup import lookup
 from counselrag.agent.models import Call, Local, NoReply, Reply
 from counselrag.agent.toolbox import CALLS, CONDITIONS, ROOM, Read, Toolbox
-from counselrag.graph.overrulings import HIDDEN
+from counselrag.graph.store import HIDDEN
 from counselrag.graph.tools import GraphTools
 from counselrag.retrieve.search import Found
 

@@ -9,7 +9,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
-from ..graph.overrulings import HIDDEN
+from ..graph.store import HIDDEN
 from ..graph.tools import RESULTS, TYPES, GraphTools, compact
 from ..retrieve.search import RESULTS as PASSAGES
 from ..retrieve.search import Found, Search
@@ -38,8 +38,8 @@ _NO_RECORD = (
 )
 
 _RECORDS = (
-    "Each result is a decision that overruled this case, as a program read it in the opinions. "
-    "If no scope is given, they do not say whether all of the case was overruled."
+    "Each result with a name is a decision that overruled this case, as a program read it in the "
+    "opinions. If no scope is given, they do not say whether all of the case was overruled."
 )
 
 
@@ -212,7 +212,7 @@ def _scope(scope: str) -> str:
 
 def _shown(evidence: dict) -> dict:
     """A passage without what only its reader at the desk needs. Some passages are blanked out
-    until the test is over. The words that stand there instead would mislead a model."""
+    until the test is registered. The words that stand there instead would mislead a model."""
     text = "" if evidence["text"] == HIDDEN else evidence["text"]
     kept = {k: v for k, v in evidence.items() if k != "confidence"}
     return kept | {"text": text, "scope": _scope(evidence["scope"])}

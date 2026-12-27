@@ -14,7 +14,7 @@ from datetime import date
 from ..ingest.sources import CUTOFF
 from ..ingest.text import CONCURRENCE, DISSENT, MAJORITY, MIXED, PLURALITY
 from .names import Names
-from .store import Case, Graph, Link, Statement
+from .store import HIDDEN, Case, Graph, Link, Statement
 
 CANDIDATES = 5
 RESULTS = 20  # in one answer, however many cases were asked about
@@ -237,7 +237,8 @@ class GraphTools:
 
     def _overruling(self, case_id: str | None, said: list[Statement], last: date) -> Overruling:
         def order(x: Statement) -> tuple:
-            return x.said_in != case_id, self._day_of(x.said_in) > last, -x.confidence
+            hidden = x.evidence == HIDDEN  # last, because only a few passages are shown
+            return hidden, x.said_in != case_id, self._day_of(x.said_in) > last, -x.confidence
 
         said = sorted(said, key=order)
         # The decision's own words say best how much it overruled.

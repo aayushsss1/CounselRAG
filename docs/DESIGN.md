@@ -431,14 +431,14 @@ Choices made when the loop was built (`agent/`):
 - An error in the program stops the run. Only mistakes in the model's own calls are reported to the model. If the model server does not reply after three tries, that is noted, and the question is asked again when the run is continued. Three such questions in a row stop the run.
 - Each answer is stored with a hash of the code (which holds the instructions, tool descriptions and limits), the questions, the graph and the search index, and with the version of the model file. A stopped run goes on only if all of them are the same.
 - The lookup without a model knows how the questions are worded. It uses the name together with the citation, and searches a judge's note only among the decisions of the year that the question gives. The first version ignored the name and the year, and would have made language models look more useful than they are.
-- The instructions were changed in three rounds, after reading wrong answers of Qwen3.5 4B to development questions, half of them about overruled decisions. Every change applies to all conditions:
+- The instructions were changed in three rounds, after reading wrong answers of Qwen3.5 4B to development questions, half of them about overruled decisions. Every change of the instructions applies to all conditions:
 
   | Version | Written after the mistakes of | What it added |
   |---|---|---|
   | `answer-1` | | |
   | `answer-2` | `graph`, which stopped at an empty record, and called an overruling "in part" when the record did not say how much was overruled | Search the text before saying that nothing overruled a decision. If it is unclear how much was overruled, answer `overruled` |
   | `answer-3` | `text`, which named decisions that only report an overruling, and gave citations it had not read | Name the decision that did it. Copy names, citations and years from what was read |
-  | `answer-4` | both, which settled after one search, and misread "today the Court overrules" in a dissent | Search the text at least twice with different words. If a passage says that the Court overrules a case today, the decision that the passage is from did it |
+  | `answer-4` | both, which settled after one search, and misread "today the Court overrules" in a dissent | Search the text at least twice with different words. If a passage says that the Court overrules a case today, it means the decision that the passage is from. In a dissent this can be an accusation, so look for the Court's own words too |
 
   Right answers on development questions:
 
@@ -449,7 +449,8 @@ Choices made when the loop was built (`agent/`):
   | `text` | 29 | 58 |
 
   None of these differences is larger than chance would explain. With `answer-3`, for example, `graph` minus `text` is 4 points, with an interval from -5 to 13.
-- **The trials so far were unfair to the records.** To keep test cases from the author, 47 of the 146 records had their passage replaced by the words "(names a decision of the test part)". Models read those words too. With `answer-3`, `graph` got 7 overruled cases wrong although it had a record, and 5 of those records had the placeholder. The passage is now left out instead. The label "unclear" is left out as well, because models took it for a doubt about the overruling, though it only means that nobody said how much was overruled. The lookup was not affected.
+- **A placeholder misled the models in these trials.** To keep test cases from the author, 47 of the 146 records had their passage replaced by the words "(names a decision of the test part)", and models read those words too. With `answer-3`, `graph` got 7 overruled cases wrong although it had a record, and 5 of those records had the placeholder. With `answer-1` it was one. Without it, `graph` could have had at most 66 of 80 right, against 65 for the lookup, so the picture is the same. The placeholder is now left out. At registration the records are made again with all passages.
+- **`list` and `graph` got a round of their own.** After those mistakes, two more things about the records changed: the label "unclear" is left out, because models took it for a doubt about the overruling, though it only means that nobody said how much was overruled. And a note says what a result means. `text` has no records, so it has one round for the output of its search still to come, after the next trial.
 
 ### Answers
 
@@ -692,7 +693,7 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-26, correction.** The scoring program wanted "overruled" and "overruled in part" to match exactly, although this document already said that both count as right in the main score. An independent review found the contradiction before any reported run, and the program now follows the document. The trial figures here use the corrected rule.
 - **2026-12-26, change of the instructions.** `answer-2` was written after looking only at the mistakes of the `graph` condition. To make up for it, `text` got a round of its own, `answer-3`. See the choices under [Tools](#tools).
 - **2026-12-26, change.** A list of decisions that was printed to check the lookup named one test case. It said nothing about overruling, but the case moves to development when the key is sealed. The script that checks such texts now stops the command instead of only reporting.
-- **2026-12-26, correction.** A placeholder that hides test cases from the author had also reached the models, and made them doubt correct records. The figures of the first two trials are therefore probably too low for `graph`. See the choices under [Tools](#tools). `answer-4` was written after reading the mistakes of both conditions.
+- **2026-12-26, correction.** A placeholder that hides test cases from the author had also reached the models, and made them doubt correct records. It cost `graph` at most 1 of 40 answers in the first trial and 5 of 80 in the second. The records were also reworded, which helps only `list` and `graph`, so `text` gets a round for its search output. See the choices under [Tools](#tools). `answer-4` was written after reading the mistakes of both conditions.
 
 ## Licence, budget and review
 

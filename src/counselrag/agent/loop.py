@@ -19,8 +19,8 @@ You answer questions about decisions of the United States Supreme Court. A decis
 overruled by a later one, so always check for that. A later decision that only cites, limits or \
 criticizes a decision does not overrule it. Opinions often report in passing that another decision \
 overruled a case: then name the decision that did it, and not the one that reports it. If a \
-passage says that the Court overrules a case today or now, the decision that the passage is from \
-did it, also when the passage is from a dissent."""
+passage says that the Court overrules a case today or now, it means the decision that the passage \
+is from. In a dissent this can be an accusation, so look for the Court's own words too."""
 _COPY = "Copy names, citations and years exactly as they stand in what you read."
 _HOW = {
     CLOSED: "You cannot look anything up here. Answer from what you know about the decisions in "

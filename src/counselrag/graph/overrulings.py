@@ -30,11 +30,10 @@ import pyarrow.parquet as pq
 from .grammar import HERE, LOOK_BACK, claims, open_questions
 from .mentions import Cited, Tokens, mentions, party_words, with_tokens
 from .overrule import LETTERS, MODEL, OPTIONS, PROMPT, SYSTEM, ask
-from .store import OVERRULINGS
+from .store import HIDDEN, OVERRULINGS
 
 RULES = "rules-3"  # stored with every row; raise it when the grammar changes
 CUTOFF = 0.7  # how sure the model must be of a letter
-HIDDEN = "(names a decision of the test part)"  # in place of evidence that nobody may read yet
 COURT = frozenset({"majority", "plurality", "combined_unsplit", "unknown"})
 _SPEAKER = {
     "majority": "the opinion of the Court", "plurality": "the opinion of the Court",
