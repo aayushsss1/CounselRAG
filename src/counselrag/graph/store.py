@@ -26,6 +26,7 @@ THREADS = 4
 # Overruling extraction writes this table to ``data/graph/overrulings.parquet``: one row for each
 # passage that says a decision was overruled. Passages about the same decision are not merged,
 # because each has its own date and author, and the tools say who reported an overruling and when.
+HIDDEN = "(names a decision of the test part)"  # in place of evidence that nobody may read yet
 OVERRULINGS = pa.schema([
     ("overruled", pa.string()),  # case id
     ("overruling", pa.string()),  # case id, or empty if the passage does not name the decision

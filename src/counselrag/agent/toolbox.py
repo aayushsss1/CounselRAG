@@ -9,6 +9,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date
 
+from ..graph.store import HIDDEN
 from ..graph.tools import RESULTS, TYPES, GraphTools, compact
 from ..retrieve.search import RESULTS as PASSAGES
 from ..retrieve.search import Found, Search
@@ -34,6 +35,11 @@ _TYPE = {"type": "string", "enum": list(TYPES), "description": "Only opinions of
 _NO_RECORD = (
     "No record. The records are incomplete, so this does not show that the case still stands. "
     "Look for later opinions about it with the other tools."
+)
+
+_RECORDS = (
+    "Each result with a name is a decision that overruled this case, as a program read it in the "
+    "opinions. If no scope is given, they do not say whether all of the case was overruled."
 )
 
 
@@ -152,6 +158,11 @@ class Toolbox:
         for x in found:
             if x["name"] and not x["results"]:
                 x["notes"] = [*x["notes"], _NO_RECORD]
+            if any(y["case_id"] for y in x["results"]):
+                x["notes"] = [_RECORDS, *x["notes"]]
+            for record in x["results"]:
+                record["evidence"] = [_shown(y) for y in record["evidence"]]
+                record["scope"] = _scope(record["scope"])
         return found
 
     def _citing_cases(self, case_ids: list[str], **limits) -> list[dict]:
@@ -192,6 +203,19 @@ class Toolbox:
         read.characters += len(text)
         read.case_ids |= set(re.findall(r'"case_id":"([^"]+)"', text))
         return text
+
+
+def _scope(scope: str) -> str:
+    """Models took "unclear" for a doubt about the overruling itself, so it is left out."""
+    return "" if scope == "unclear" else scope
+
+
+def _shown(evidence: dict) -> dict:
+    """A passage without what only its reader at the desk needs. Some passages are blanked out
+    until the test is registered. The words that stand there instead would mislead a model."""
+    text = "" if evidence["text"] == HIDDEN else evidence["text"]
+    kept = {k: v for k, v in evidence.items() if k != "confidence"}
+    return kept | {"text": text, "scope": _scope(evidence["scope"])}
 
 
 def _several(value) -> list[str]:
