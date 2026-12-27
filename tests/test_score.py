@@ -1,3 +1,4 @@
+import io
 import json
 import os
 from datetime import date
@@ -6,12 +7,16 @@ import pytest
 from test_agent import ANSWER
 from test_graph_store import OWN, load, write
 
+from counselrag.agent.loop import Run
 from counselrag.evals.report import compare, summary
-from counselrag.evals.run import fingerprints, finished, read_questions, up_to_date
+from counselrag.evals.run import ask_all, fingerprints, finished, read_questions, up_to_date
 from counselrag.evals.score import Scorer, difference, mcnemar, rate
 from counselrag.graph.tools import GraphTools
 
-WANTED = {"answer": {"status": "overruled_in_part", "by": ["790 U.S. 5"], "years": [1930]}}
+WANTED = {
+    "cite": "763 U.S. 537",
+    "answer": {"status": "overruled_in_part", "by": ["790 U.S. 5"], "years": [1930]},
+}
 
 
 @pytest.fixture(scope="module")
@@ -38,6 +43,12 @@ def scorer(tmp_path_factory):
         ({"overruled_by_citation": "790 U.S. 5, 735 L. Ed. 2d 147"}, "right"),
         ({"overruled_by_citation": "790 U.S. 5, 9 L. Ed. 99"}, "right"),  # nobody knows the second
         ({"overruled_by_citation": "790 U.S. 5; 795 U.S. 5"}, "wrong"),  # two decisions
+        ({"overruled_by_citation": "795 U.S. 5"}, "right"),  # caught by the citation check
+        ({"overruled_by_citation": "790 U.S. 5 (1930), overruling 763 U.S. 537 (1900)"}, "right"),
+        ({"overruled_by": "Beta v. Alpha; Omega v. Sigma"}, "wrong"),
+        ({"overruled_by": "Omega v. Sigma and Beta v. Alpha"}, "wrong"),
+        ({"overruled_by": "Beta v. Alpha, overruling Alpha v. Beta"}, "right"),
+        ({"overruled_by_citation": "None", "overruled_by": "Beta v. Alpha"}, "right"),
         ({"overruled_by_citation": None, "overruled_by": "Beta v. Alpha, 790 U.S. 5"}, "right"),
         ({"status": "no_overruling_found"}, "wrong"),
         ({"status": "cannot_determine"}, "declined"),
@@ -77,6 +88,7 @@ def test_other_kinds_of_questions(scorer):
     nothing = {"overruled_by": None, "overruled_by_citation": None, "year": None}
     no = ANSWER | nothing | {"status": "no_overruling_found"}
     assert scorer.score(none, no)["result"] == "right"
+    assert scorer.score(none, no | {"overruled_by": "None"})["result"] == "right"
     # It contradicts itself.
     assert scorer.score(none, ANSWER | {"status": "no_overruling_found"})["result"] == "wrong"
     assert scorer.score(none, ANSWER)["result"] == "wrong"
@@ -102,6 +114,9 @@ def test_citations_must_exist_and_must_have_been_read(scorer):
     assert [(x["exists"], x["read"]) for x in found] == [
         (True, True), (True, True), (True, False), (False, False)
     ]  # fmt: skip
+    # A real page under an invented name is not that decision.
+    [invented] = scorer.check_citations({"citations": ["Tau v. Zeta, 790 U.S. 5"]}, ["e"], [])
+    assert not invented["exists"]
 
 
 def test_the_interval_is_wider_when_questions_belong_together():
@@ -134,6 +149,17 @@ def test_a_run_goes_on_only_with_the_same_settings(tmp_path):
     assert finished(file, {"model": "x"}) == {"q1", "q\u2028"}
     with pytest.raises(SystemExit, match="another model"):
         finished(file, {"model": "y"})
+    failed = {"id": "q2", "settings": {"model": "x"}, "error": "gone"}
+    file.write_text(json.dumps(failed) + "\n" + line)
+    assert finished(file, {"model": "x"}) == {"q1"} and file.read_text() == line  # ask q2 again
+
+
+def test_a_server_that_is_gone_stops_the_run():
+    out = io.StringIO()
+    replies = iter([Run({}), Run(None, error="slow"), Run({}), *[Run(None, error="gone")] * 9])
+    with pytest.raises(SystemExit, match="3 questions in a row: gone"):
+        ask_all([{"id": f"q{n}"} for n in range(12)], lambda _: next(replies), {}, out)
+    assert len(out.getvalue().splitlines()) == 6
 
 
 def test_a_graph_that_is_older_than_its_tables_is_refused(tmp_path):
@@ -160,12 +186,16 @@ def test_settings_change_with_the_questions_and_the_graph(tmp_path):
         (tmp_path / "graph" / f"{name}.parquet").write_text(name)
     questions = tmp_path / "questions.jsonl"
     questions.write_text("{}")
-    first = fingerprints(tmp_path, questions, "graph")
-    assert first["words"] != fingerprints(tmp_path, questions, "text")["words"]
+    for name in ("keywords", "vectors/small", "vectors/other"):
+        (tmp_path / "passages" / name).mkdir(parents=True)
+        (tmp_path / "passages" / name / "made_from.json").write_text(name)
+    first = fingerprints(tmp_path, questions, "graph", "small")
+    assert first == fingerprints(tmp_path, questions, "text", "small")
     (tmp_path / "graph" / "cites.parquet").write_text("new")
-    second = fingerprints(tmp_path, questions, "graph")
+    (tmp_path / "passages/vectors/other/made_from.json").write_text("new")  # not used here
+    second = fingerprints(tmp_path, questions, "graph", "small")
     assert [k for k in first if first[k] != second[k]] == ["graph"]
-    assert "graph" not in fingerprints(tmp_path, questions, "closed")
+    assert "graph" not in fingerprints(tmp_path, questions, "closed", "small")
 
 
 def test_the_report_leaves_out_what_the_main_score_leaves_out(scorer):
@@ -186,6 +216,8 @@ def test_the_report_leaves_out_what_the_main_score_leaves_out(scorer):
     assert told["questions"]["main score"]["n"] == 2 and told["questions"]["overruling"]["n"] == 4
     assert told["citations"] == {"given": 4, "exist": 4, "were read": 4}
     assert summary(bad, questions, scorer)["cost"]["without a usable answer"] == 4
+    assert summary([], questions, scorer) == {"answered": "0 of 4"}
+    assert told["answered"] == "4 of 4"
     against = compare(good, bad[:1], questions, scorer)
     assert (against["questions"], against["difference"]) == (1, 1.0)
     assert compare(good, [], questions, scorer) == {"questions": 0}

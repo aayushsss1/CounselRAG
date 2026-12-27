@@ -428,8 +428,8 @@ Choices made when the loop was built (`agent/`):
 - Single-shot retrieval gets as many passages as fit into the same 24,000 characters, so it is not held back by reading less.
 - All conditions with tools have the same instructions, word for word. What differs is the list of tools and what they return: only `list` and `graph` have the notes about overrulings on passages and the advice about incomplete records. The closed-book and single-shot conditions share every sentence that is not about tools, and get the same free turn before the answer, so a model that can think may do so in every condition.
 - Notes and passages can show overrulings from after the date in a question, always with their dates. Text search returns later opinions too, so no condition is spared this.
-- An error in the program stops the run. Only mistakes in the model's own calls are reported to the model. If the model server fails three times on a question, that counts as no usable answer.
-- Each answer is stored with a hash of the instructions, tool descriptions, limits, questions, graph and search index, and with the version of the model file. A stopped run goes on only if all of them are the same.
+- An error in the program stops the run. Only mistakes in the model's own calls are reported to the model. If the model server does not reply after three tries, that is noted, and the question is asked again when the run is continued. Three such questions in a row stop the run.
+- Each answer is stored with a hash of the code (which holds the instructions, tool descriptions and limits), the questions, the graph and the search index, and with the version of the model file. A stopped run goes on only if all of them are the same.
 - The lookup without a model knows how the questions are worded. It uses the name together with the citation, and searches a judge's note only among the decisions of the year that the question gives. The first version ignored the name and the year, and would have made language models look more useful than they are.
 - The instructions were changed in two rounds, after reading wrong answers of Qwen3.5 4B to 40 development questions, 20 of them about overruled decisions. Every change applies to all conditions:
 
@@ -582,7 +582,7 @@ That is about 4,200 runs for a model that does everything, plus about 1,700 for 
 ### Scoring and statistics
 
 - For the overruling set, an answer is right if it says rightly whether the decision was overruled, and if so names the overruling decision and the year. Whole or in part is scored separately (see "Scope" under [the answer key](#the-answer-key)). No AI judge is involved.
-- An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong.
+- An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong. The case asked about may be cited too.
 - The model names one overruling case. If several overruled the decision, any of them is right, with its own year. The case is right if its citation is, or if both parties and the year are. A wrong citation beside a right name is counted by the citation check, not here.
 - Where the key is unsure which case did the overruling, only the status is scored.
 - Correct, wrong and declined rates are reported separately.

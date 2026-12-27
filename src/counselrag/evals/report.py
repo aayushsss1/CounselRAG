@@ -13,7 +13,7 @@ from statistics import median, quantiles
 
 from ..graph.store import Graph
 from ..graph.tools import GraphTools
-from .run import read_lines, read_questions
+from .run import hash_of, read_lines, read_questions
 from .score import RIGHT, Scorer, difference, mcnemar, rate
 
 
@@ -26,6 +26,8 @@ def in_main_score(question: dict) -> bool:
 
 def summary(records: list[dict], questions: dict[str, dict], scorer: Scorer) -> dict:
     """Shares by type of question, and what the answers cost."""
+    if not records:
+        return {"answered": f"0 of {len(questions)}"}
     kinds = defaultdict(list)
     for x in records:
         q = questions[x["id"]]
@@ -36,7 +38,10 @@ def summary(records: list[dict], questions: dict[str, dict], scorer: Scorer) -> 
             kinds["main score, overruled" if "by" in q["answer"] else "main score, control"].append(
                 score
             )
-    found = {"questions": {k: _shares(v) for k, v in sorted(kinds.items())}}
+    found = {
+        "answered": f"{len(records)} of {len(questions)}",
+        "questions": {k: _shares(v) for k, v in sorted(kinds.items())},
+    }
     cited = [
         c
         for x in records
@@ -82,13 +87,15 @@ def compare(a: list[dict], b: list[dict], questions: dict[str, dict], scorer: Sc
         }
 
     first, second = right(a), right(b)
-    both = first.keys() & second.keys()
+    first_ids, second_ids = first.keys(), second.keys()
+    both = first_ids & second_ids
     first, second = ({i: x[i] for i in sorted(both)} for x in (first, second))
     if not both:
         return {"questions": 0}
     more, low, high = difference(first, second, {i: questions[i]["group"] for i in both})
     return {
         "questions": len(both),
+        "left out, because only one run has them": len(first_ids ^ second_ids),
         "right": [sum(first.values()), sum(second.values())],
         "only one right": [
             sum(first[i] and not second[i] for i in both),
@@ -109,7 +116,13 @@ def main() -> None:
     args = parser.parse_args()
     questions = {q["id"]: q for q in read_questions(args.questions, args.test)}
     scorer = Scorer(GraphTools(Graph(args.data / "graph" / "benchmark.lbug")).names)
-    runs = {file.stem: read_lines(file) for file in args.runs}
+    stems = [file.stem for file in args.runs]  # runs of two versions have the same file name
+    names = stems if len(set(stems)) == len(stems) else [str(file) for file in args.runs]
+    runs = {name: read_lines(file) for name, file in zip(names, args.runs, strict=True)}
+    for name, records in runs.items():
+        asked = {x["settings"].get("questions") for x in records} - {None}
+        if asked - {hash_of(args.questions)}:
+            raise SystemExit(f"{name} answers other questions than those in {args.questions}.")
     result = {name: summary(records, questions, scorer) for name, records in runs.items()}
     for one, other in combinations(runs, 2):
         result[f"{one} minus {other}"] = compare(runs[one], runs[other], questions, scorer)

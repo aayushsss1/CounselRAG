@@ -24,6 +24,8 @@ _VERSUS = re.compile(r"\s+v(?:s|ersus)?\.?\s+", re.IGNORECASE)
 _ALIKE = 0.8  # share of letters in common, as in ``same_name``
 _ENOUGH = 0.25  # share of the words asked for, by weight, that a name must have
 _CLOSEST = 200  # names to compare party by party
+# Ways of being found by a citation, unless the text also gives the name of another case.
+CITED = ("citation", "citation and name", "citation and one party")
 
 
 class Names:

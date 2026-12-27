@@ -8,6 +8,7 @@ fixed rule: it takes the first record as it stands.
 import re
 from datetime import date, datetime
 
+from ..graph.names import CITED
 from ..graph.tools import GraphTools
 from ..ingest.sources import CUTOFF
 from ..retrieve.search import Search
@@ -19,20 +20,23 @@ _DESCRIBED = re.compile(r'a decision of (\d{4}) that a judge summed up as "(.+)"
 
 
 def lookup(question: str, graph: GraphTools, search: Search) -> dict:
+    described, named = _DESCRIBED.search(question), _NAMED.search(question)
+    if not (described or named):
+        raise ValueError("The lookup answers only questions about overruling.")
     as_of = datetime.strptime(_AS_OF.match(question)[1], "%B %d, %Y").date()
     unknown = _answer("cannot_determine")
     if as_of.isoformat() > CUTOFF:
         return unknown
-    if described := _DESCRIBED.search(question):
+    if described:
         case_ids = graph.decided_in(int(described[1]))
         found = [x.case_id for x in search.search_passages(described[2], case_ids)]
     else:
-        [answer] = graph.find_case(_NAMED.search(question)[1])
+        [answer] = graph.find_case(named[1])
         # One party in common, or a similar name, is not the case that was asked about.
         found = [
             x.case_id
             for x in answer.candidates
-            if x.found_by.startswith("citation") or x.found_by in ("name", "name, parties swapped")
+            if x.found_by in (*CITED, "name", "name, parties swapped")
         ]
     if not found:
         return unknown

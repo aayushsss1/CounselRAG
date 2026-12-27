@@ -7,7 +7,7 @@ in a fixed format, so that no model gains by being better at formatting.
 import json
 from dataclasses import asdict, dataclass, field
 
-from .models import Model, Reply
+from .models import Model, NoReply, Reply
 from .toolbox import CALLS, CONDITIONS, Read, Toolbox
 
 PROMPT = "answer-3"  # stored with every run; raise it when any words below change
@@ -24,7 +24,7 @@ _HOW = {
     CLOSED: "You cannot look anything up here. Answer from what you know about the decisions in "
     "the collection.",
     SINGLE: "Below the question are passages from the collection that a search found. You cannot "
-    f"search again. {_COPY}",
+    f"search again, and an answer that is not in them counts as a guess. {_COPY}",
 }
 _WITH_TOOLS = f"""\
 Look things up with the tools before you answer. You may make {CALLS} calls, and an answer that \
@@ -105,6 +105,15 @@ def answer(
         {"role": "system", "content": words(condition).replace(_RULES, rules.strip())},
         {"role": "user", "content": asked},
     ]
+    try:
+        _ask(messages, condition, model, toolbox, schema, read, run)
+    except NoReply as problem:
+        run.error = str(problem)
+    run.calls, run.characters, run.case_ids = read.calls, read.characters, sorted(read.case_ids)
+    return run
+
+
+def _ask(messages, condition, model, toolbox, schema, read, run) -> None:
     # Every condition ends with a turn without calls, so that all of them can think things over.
     while True:
         tools = toolbox.specs if condition in CONDITIONS and not read.done else ()
@@ -121,8 +130,6 @@ def answer(
     last = model.reply(messages, schema=schema)
     _count(run, last)
     run.answer = _parsed(last.text, schema)
-    run.calls, run.characters, run.case_ids = read.calls, read.characters, sorted(read.case_ids)
-    return run
 
 
 def _count(run: Run, reply: Reply) -> None:

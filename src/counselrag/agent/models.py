@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 _URL = "http://localhost:11434/api/"
-_TRIES = 3
+_TRIES, _PAUSE = 3, 20  # seconds, because a server that was restarted needs a while
 
 
 class NoReply(Exception):
@@ -55,8 +55,11 @@ class Local:
         }  # fmt: skip
         self._name, self._think = name, think
         # The same name can stand for another file after an update.
-        digest = next((x["digest"] for x in self._get("tags")["models"] if x["name"] == name), "")
-        self.settings = {"model": name, "digest": digest[:12], "think": think, **self._options}
+        digests = {x["name"]: x["digest"] for x in self._get("tags")["models"]}
+        if name not in digests:
+            raise ValueError(f"Ollama has no model {name!r}, only {', '.join(sorted(digests))}.")
+        digest = digests[name][:12]
+        self.settings = {"model": name, "digest": digest, "think": think, **self._options}
 
     def reply(
         self, messages: Sequence[dict], tools: Sequence[dict] = (), schema: dict | None = None
@@ -92,9 +95,12 @@ class Local:
             try:
                 with urllib.request.urlopen(request, timeout=600) as response:
                     return json.load(response)
-            except (TimeoutError, urllib.error.HTTPError) as problem:
+            except (TimeoutError, urllib.error.URLError) as problem:
+                if getattr(problem, "code", 500) < 500:
+                    raise  # the request is wrong, which is a mistake of this program
                 if not left:
                     raise NoReply(str(problem)) from problem
+                time.sleep(_PAUSE)
         raise AssertionError
 
     def _get(self, path: str) -> dict:

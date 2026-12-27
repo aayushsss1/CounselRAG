@@ -1,6 +1,7 @@
 """The loop, the tools and their limits, with a model that follows a script and a small graph."""
 
 import json
+import urllib.error
 from datetime import date
 
 import pytest
@@ -133,8 +134,10 @@ def test_arguments_that_small_models_get_nearly_right(graph):
     box.call("search_passages", {"query": "x", "case_ids": "a", "before": "1950-01-01"}, Read())
     box.call("search_passages", {"query": "x", "case_ids": [], "before": ""}, Read())
     box.call("search_passages", {"query": "x", "case_ids": '["a", "b"]'}, Read())
+    box.call("search_passages", {"query": "x", "case_ids": "[]"}, Read())
     assert search.asked == [
-        ("x", ["a"], date(1950, 1, 1)), ("x", None, None), ("x", ["a", "b"], None)
+        ("x", ["a"], date(1950, 1, 1)), ("x", None, None), ("x", ["a", "b"], None),
+        ("x", None, None),
     ]  # fmt: skip
 
 
@@ -210,10 +213,37 @@ def test_a_model_that_fails_is_asked_again_and_then_given_up(monkeypatch):
         raise TimeoutError("too slow")
 
     monkeypatch.setattr(Local, "_get", lambda self, path: MODELS)
+    waited = []
+    monkeypatch.setattr("time.sleep", waited.append)
     monkeypatch.setattr("urllib.request.urlopen", fail)
     with pytest.raises(NoReply, match="too slow"):
         Local("small").reply([])
-    assert len(asked) == 3
+    assert len(asked) == 3 and len(waited) == 2
+
+
+def test_a_wrong_request_is_not_the_fault_of_the_model(monkeypatch):
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError("", 404, "not found", {}, None)
+
+    monkeypatch.setattr(Local, "_get", lambda self, path: MODELS)
+    monkeypatch.setattr("urllib.request.urlopen", refuse)
+    with pytest.raises(urllib.error.HTTPError):
+        Local("small").reply([])
+    with pytest.raises(ValueError, match="no model 'smal', only small"):
+        Local("smal")
+
+
+def test_what_was_read_is_kept_when_the_server_fails(graph):
+    class Failing(Script):
+        def reply(self, messages, tools=(), schema=None):
+            if schema:
+                raise NoReply("gone")
+            return super().reply(messages, tools, schema)
+
+    model = Failing([("find_case", {"names_or_citations": ["763 U.S. 537"]})])
+    run = loop.answer(QUESTION, "", "graph", model, Toolbox("graph", graph, Search()))
+    assert (run.answer, run.error, run.calls) == (None, "gone", 1)
+    assert run.case_ids and len(run.replies) == 2
 
 
 def test_the_lookup_without_a_model(graph):
@@ -244,6 +274,11 @@ def test_the_lookup_searches_a_note_among_the_decisions_of_its_year(graph):
     )
     assert lookup(question, graph, search)["status"] == "overruled_in_part"
     assert search.asked == [("holding that iota is fine", ["a"], None)]
+
+
+def test_the_lookup_refuses_other_questions(graph):
+    with pytest.raises(ValueError, match="only questions about overruling"):
+        lookup("What did the Court do with the judgment in Alpha v. Beta?", graph, Search())
 
 
 def test_errors_of_the_program_are_not_shown_to_the_model(graph):

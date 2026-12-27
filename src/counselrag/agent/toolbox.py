@@ -216,7 +216,7 @@ def _checked(name: str, arguments: dict) -> dict:
     """The arguments that count, in the types that the tools expect. Empty ones are left out,
     because small models often fill in every argument that there is."""
     _, known, needed = _TOOLS[name]
-    given = {k: v for k, v in arguments.items() if v not in (None, "", [], "null", "None")}
+    given = {k: v for k, v in arguments.items() if v not in (None, "", [], "[]", "null", "None")}
     if unknown := given.keys() - known.keys():
         raise ValueError(f"{name} has no argument {min(unknown)!r}, only {', '.join(known)}.")
     if missing := [x for x in needed if x not in given]:

@@ -1,7 +1,8 @@
 """Ask a model benchmark questions: ``python -m counselrag.evals.run --questions FILE ...``.
 
 Every answer is written at once to ``data/runs``, with all that the model read and wrote. A run
-that was stopped goes on where it was, but only if nothing has changed that could change an answer.
+that was stopped goes on where it was, but only with the same code, questions, data and model. It
+asks those questions again to which the model server gave no reply.
 ``counselrag.evals.report`` scores the answers afterwards.
 """
 
@@ -14,13 +15,14 @@ from pathlib import Path
 
 from ..agent import loop
 from ..agent.lookup import lookup
-from ..agent.models import Local, NoReply
-from ..agent.toolbox import CALLS, ROOM, Toolbox, specs
+from ..agent.models import Local
+from ..agent.toolbox import Toolbox
 from ..graph.store import Graph
 from ..graph.tools import GraphTools
 from .questions import INSTRUCTIONS, OUTCOMES
 
 LOOKUP = "lookup"  # no model
+_FAILURES = 3  # in a row, and the run stops, because then it is not about the question
 
 
 def read_lines(file: Path) -> list[dict]:
@@ -46,7 +48,10 @@ def finished(file: Path, settings: dict) -> set[str]:
     for x in records:
         if changed := [k for k in settings if x["settings"].get(k) != settings[k]]:
             raise SystemExit(f"{file} was made with another {changed[0]}. Move it or use --out.")
-    return {x["id"] for x in records}
+    good = [x for x in records if not x.get("error")]
+    if len(good) < len(records):
+        file.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in good), "utf-8")
+    return {x["id"] for x in good}
 
 
 def _hash(*parts: bytes | str) -> str:
@@ -56,15 +61,25 @@ def _hash(*parts: bytes | str) -> str:
     return whole.hexdigest()[:12]
 
 
-def fingerprints(data: Path, questions: Path, condition: str) -> dict[str, str]:
-    """What an answer depends on besides the model: the words, the questions and the data."""
-    words = [INSTRUCTIONS, loop.words(condition), json.dumps(specs(condition)), str((CALLS, ROOM))]
-    found = {"words": _hash(*words), "questions": _hash(questions.read_bytes())}
+def hash_of(file: Path) -> str:
+    return _hash(file.read_bytes())
+
+
+def fingerprints(data: Path, questions: Path, condition: str, embedder: str) -> dict[str, str]:
+    """What an answer depends on besides the model: the code with all its words, the questions
+    and the data."""
+    package = Path(__file__).parents[1]
+    code = [f for x in ("agent", "graph", "retrieve") for f in sorted((package / x).glob("*.py"))]
+    code.append(package / "evals" / "questions.py")
+    found = {
+        "code": _hash(*(x.read_bytes() for x in code)),
+        "questions": hash_of(questions),
+    }
     if condition != loop.CLOSED:
         tables = [data / "graph" / f"{x}.parquet" for x in ("cases", "cites", "overrulings")]
         found["graph"] = _hash(*(x.read_bytes() for x in tables))
-        indexes = sorted((data / "passages").rglob("made_from.json"))
-        found["search"] = _hash(*(x.read_bytes() for x in indexes))
+        indexes = [data / "passages" / x for x in ("keywords", f"vectors/{embedder}")]
+        found["search"] = _hash(*((x / "made_from.json").read_bytes() for x in indexes))
     return found
 
 
@@ -75,6 +90,19 @@ def up_to_date(folder: Path) -> Path:
     if any(x.exists() and x.stat().st_mtime > file.stat().st_mtime for x in tables):
         raise SystemExit("The graph is older than its tables. Run counselrag.graph.store again.")
     return file
+
+
+def ask_all(questions: list[dict], ask, settings: dict, out) -> None:
+    failures = 0
+    for question in questions:
+        run = ask(question)
+        record = {"id": question["id"], "settings": settings, **asdict(run)}
+        out.write(json.dumps(record, ensure_ascii=False) + "\n")
+        out.flush()
+        print(f"{question['id']}: {run.calls} calls{run.error and ', no reply'}", flush=True)
+        failures = failures + 1 if run.error else 0
+        if failures == _FAILURES:
+            raise SystemExit(f"No reply to {failures} questions in a row: {run.error}")
 
 
 def main() -> None:
@@ -92,10 +120,12 @@ def main() -> None:
     args = parser.parse_args()
 
     questions = read_questions(args.questions, args.test)[: args.limit]
+    if args.condition == LOOKUP:  # it knows nothing about other questions
+        questions = [q for q in questions if q["type"] != "outcome"]
     model = None if args.condition == LOOKUP else Local(args.model, args.think)
     settings = {"condition": args.condition, "prompt": loop.PROMPT}
     settings |= model.settings if model else {}
-    settings |= fingerprints(args.data, args.questions, args.condition)
+    settings |= fingerprints(args.data, args.questions, args.condition, args.embedder)
     if args.condition != loop.CLOSED:
         settings |= {"embedder": args.embedder, "reranker": args.reranker}
     name = f"-{re.sub(r'[^a-zA-Z0-9.]+', '-', args.model)}{'-think' * args.think}" if model else ""
@@ -112,26 +142,18 @@ def main() -> None:
         search = Search.open(args.data, args.embedder, args.reranker)
         if model:
             toolbox = Toolbox(args.condition, graph, search)
+
+    def ask(question: dict) -> loop.Run:
+        if model is None:
+            return loop.Run(lookup(question["question"], graph, search))
+        schema = loop.OVERRULING
+        if question["type"] == "outcome":
+            schema = loop.outcome(sorted(set(OUTCOMES.values())))
+        text = question["question"]
+        return loop.answer(text, INSTRUCTIONS, args.condition, model, toolbox, schema)
+
     with file.open("a", encoding="utf-8") as out:
-        for question in questions:
-            if question["id"] in done:
-                continue
-            if model is None:
-                run = loop.Run(lookup(question["question"], graph, search))
-            else:
-                schema = loop.OVERRULING
-                if question["type"] == "outcome":
-                    schema = loop.outcome(sorted(set(OUTCOMES.values())))
-                try:
-                    run = loop.answer(
-                        question["question"], INSTRUCTIONS, args.condition, model, toolbox, schema
-                    )
-                except NoReply as problem:  # counted as no answer, or it would block the run
-                    run = loop.Run(None, error=str(problem))
-            record = {"id": question["id"], "settings": settings, **asdict(run)}
-            out.write(json.dumps(record, ensure_ascii=False) + "\n")
-            out.flush()
-            print(f"{question['id']}: {run.calls} calls{run.error and ', no reply'}", flush=True)
+        ask_all([q for q in questions if q["id"] not in done], ask, settings, out)
     print(f"{file}: {len(questions)} questions, {len(done)} were there before")
 
 
