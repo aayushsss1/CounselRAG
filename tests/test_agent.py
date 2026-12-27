@@ -6,12 +6,13 @@ import urllib.error
 from datetime import date
 
 import pytest
-from test_graph_store import LATER, OWN, load, write
+from test_graph_store import LATER, OWN, UNNAMED, load, write
 
 from counselrag.agent import loop
 from counselrag.agent.lookup import lookup
 from counselrag.agent.models import Call, Local, NoReply, Reply
 from counselrag.agent.toolbox import CALLS, CONDITIONS, ROOM, Read, Toolbox
+from counselrag.graph.overrulings import HIDDEN
 from counselrag.graph.tools import GraphTools
 from counselrag.retrieve.search import Found
 
@@ -153,6 +154,21 @@ def test_an_empty_record_does_not_pass_for_an_answer(graph):
     box = Toolbox("list", graph, Search())
     assert "records are incomplete" in box.call("overruling_records", {"case_ids": ["b"]}, Read())
     assert "incomplete" not in box.call("overruling_records", {"case_ids": ["a"]}, Read())
+
+
+def test_a_record_says_plainly_what_it_means(tmp_path):
+    vague = LATER | {"evidence": HIDDEN, "scope": "unclear", "extractor": "test-2"}
+    write(tmp_path, [vague, UNNAMED])
+    box = Toolbox("graph", GraphTools(load(tmp_path)), Search())
+    [named] = json.loads(box.call("overruling_records", {"case_ids": ["a"]}, Read()))
+    assert "is a decision that overruled this case" in named["notes"][0]
+    [evidence] = named["results"][0]["evidence"]
+    # Nothing that a model could take for a doubt, and no placeholder in place of the passage.
+    assert not {"scope", "confidence", "text"} & evidence.keys()
+    assert "scope" not in named["results"][0]
+    # If no passage names the decision that did it, the note would be wrong.
+    text = box.call("overruling_records", {"case_ids": ["b"]}, Read())
+    assert "is a decision that overruled" not in text and "since overruled" in text
 
 
 def test_without_tools(graph):

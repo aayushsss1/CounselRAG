@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from .models import Model, NoReply, Reply
 from .toolbox import CALLS, CONDITIONS, Read, Toolbox
 
-PROMPT = "answer-3"  # stored with every run; raise it when any words below change
+PROMPT = "answer-4"  # stored with every run; raise it when any words below change
 CLOSED, SINGLE = "closed", "single"  # nothing to read, and one search made for the model
 ALL = (CLOSED, SINGLE, *CONDITIONS)
 
@@ -18,7 +18,9 @@ _ROLE = """\
 You answer questions about decisions of the United States Supreme Court. A decision may have been \
 overruled by a later one, so always check for that. A later decision that only cites, limits or \
 criticizes a decision does not overrule it. Opinions often report in passing that another decision \
-overruled a case: then name the decision that did it, and not the one that reports it."""
+overruled a case: then name the decision that did it, and not the one that reports it. If a \
+passage says that the Court overrules a case today or now, the decision that the passage is from \
+did it, also when the passage is from a dissent."""
 _COPY = "Copy names, citations and years exactly as they stand in what you read."
 _HOW = {
     CLOSED: "You cannot look anything up here. Answer from what you know about the decisions in "
@@ -29,8 +31,9 @@ _HOW = {
 _WITH_TOOLS = f"""\
 Look things up with the tools before you answer. You may make {CALLS} calls, and an answer that \
 is not in what you read counts as a guess. Before you say that nothing overruled a decision, \
-search the text of the opinions for its name together with "overruled". When you have found \
-enough, stop calling tools and say what you found. {_COPY}"""
+search the text of the opinions at least twice with different words, such as its short name or its \
+citation together with "overruled". When you have found enough, stop calling tools and say what \
+you found. {_COPY}"""
 _RULES = "<rules>"
 _FINAL = "Now give your final answer in the requested format."
 
