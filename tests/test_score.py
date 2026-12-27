@@ -50,6 +50,11 @@ def scorer(tmp_path_factory):
         ({"overruled_by": "Beta v. Alpha, overruling Alpha v. Beta"}, "right"),
         ({"overruled_by": "Beta v. Alpha, which overruled Alpha, Plaintiff, v. Beta"}, "right"),
         ({"overruled_by": "Beta v. Alpha and Tau, and Zeta v. Kappa"}, "right"),  # no such case
+        (
+            {"overruled_by": "Beta v. Alpha (overruling Alpha v. Beta)"}
+            | {"overruled_by_citation": None},
+            "right",
+        ),
         ({"overruled_by_citation": "None", "overruled_by": "Beta v. Alpha"}, "right"),
         ({"overruled_by_citation": None, "overruled_by": "Beta v. Alpha, 790 U.S. 5"}, "right"),
         ({"status": "no_overruling_found"}, "wrong"),

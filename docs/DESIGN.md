@@ -582,7 +582,7 @@ That is about 4,200 runs for a model that does everything, plus about 1,700 for 
 ### Scoring and statistics
 
 - For the overruling set, an answer is right if it says rightly whether the decision was overruled, and if so names the overruling decision and the year. Whole or in part is scored separately (see "Scope" under [the answer key](#the-answer-key)). No AI judge is involved.
-- An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong. The case asked about may be cited too.
+- An answer that lists several overruling decisions, or says that nothing overruled the case but names a decision that did, is wrong. The case asked about may be cited too. Lists of citations are always noticed. Of 500 made-up lists of two names beside one right citation, 43 were not, because party names contain commas and "and" as well.
 - The model names one overruling case. If several overruled the decision, any of them is right, with its own year. The case is right if its citation is, or if both parties and the year are. A wrong citation beside a right name is counted by the citation check, not here.
 - Where the key is unsure which case did the overruling, only the status is scored.
 - Correct, wrong and declined rates are reported separately.

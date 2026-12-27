@@ -89,7 +89,7 @@ class Scorer:
         wanted, given = self._cited(cite), _citations(answer)
         if given & citations(cite) or any(self._cited(_write(x)) & wanted for x in given):
             return True
-        name = _given(answer, "overruled_by")
+        name = _name(answer)
         return bool(name) and answer.get("year") == year and bool(self._named(name) & wanted)
 
     def _lists_others(self, answer: dict, allowed: list[str]) -> bool:
@@ -100,8 +100,7 @@ class Scorer:
         others = [found for found in given if not found & fits]
         if others and (len(others) < len(given) or not set.intersection(*others)):
             return True
-        # "X v. Y, overruling A v. B" names one decision that did it.
-        name = _OVERRULING.split(_given(answer, "overruled_by"))[0]
+        name = _name(answer)
         if len(_VERSUS.findall(name)) < 2:
             return False
         # Party names have commas and "and" in them too, so a piece counts only if it is a case.
@@ -113,6 +112,11 @@ def _given(answer: dict, field: str) -> str:
     """A field of an answer. Some models write "None" where nothing should be."""
     text = (answer.get(field) or "").strip()
     return "" if _NOTHING.fullmatch(text) else text
+
+
+def _name(answer: dict) -> str:
+    """Only the first name in "X v. Y, overruling A v. B", because that one did it."""
+    return _OVERRULING.split(_given(answer, "overruled_by"))[0]
 
 
 def _citations(answer: dict) -> set[str]:
