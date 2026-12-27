@@ -48,6 +48,8 @@ def scorer(tmp_path_factory):
         ({"overruled_by": "Beta v. Alpha; Omega v. Sigma"}, "wrong"),
         ({"overruled_by": "Omega v. Sigma and Beta v. Alpha"}, "wrong"),
         ({"overruled_by": "Beta v. Alpha, overruling Alpha v. Beta"}, "right"),
+        ({"overruled_by": "Beta v. Alpha, which overruled Alpha, Plaintiff, v. Beta"}, "right"),
+        ({"overruled_by": "Beta v. Alpha and Tau, and Zeta v. Kappa"}, "right"),  # no such case
         ({"overruled_by_citation": "None", "overruled_by": "Beta v. Alpha"}, "right"),
         ({"overruled_by_citation": None, "overruled_by": "Beta v. Alpha, 790 U.S. 5"}, "right"),
         ({"status": "no_overruling_found"}, "wrong"),
@@ -88,7 +90,8 @@ def test_other_kinds_of_questions(scorer):
     nothing = {"overruled_by": None, "overruled_by_citation": None, "year": None}
     no = ANSWER | nothing | {"status": "no_overruling_found"}
     assert scorer.score(none, no)["result"] == "right"
-    assert scorer.score(none, no | {"overruled_by": "None"})["result"] == "right"
+    for nobody in ("None", "none found", "N/A"):
+        assert scorer.score(none, no | {"overruled_by": nobody})["result"] == "right"
     # It contradicts itself.
     assert scorer.score(none, ANSWER | {"status": "no_overruling_found"})["result"] == "wrong"
     assert scorer.score(none, ANSWER)["result"] == "wrong"
@@ -140,18 +143,19 @@ def test_mcnemar_and_rates():
 
 def test_a_run_goes_on_only_with_the_same_settings(tmp_path):
     file = tmp_path / "run.jsonl"
-    assert finished(file, {}) == set()
+    assert finished(file, {}) == (set(), set())
     line = json.dumps({"id": "q1", "settings": {"model": "x"}}) + "\n"
     file.write_text(line + '{"id": "q2", "sett')
-    assert finished(file, {"model": "x"}) == {"q1"} and file.read_text() == line
+    assert finished(file, {"model": "x"}) == ({"q1"}, set()) and file.read_text() == line
     file.write_text(line + json.dumps({"id": "q\u2028", "settings": {"model": "x"}}) + "\n")
     file.write_text(file.read_text().replace("\\u2028", "\u2028"))  # not the end of a line
-    assert finished(file, {"model": "x"}) == {"q1", "q\u2028"}
+    assert finished(file, {"model": "x"}) == ({"q1", "q\u2028"}, set())
     with pytest.raises(SystemExit, match="another model"):
         finished(file, {"model": "y"})
     failed = {"id": "q2", "settings": {"model": "x"}, "error": "gone"}
     file.write_text(json.dumps(failed) + "\n" + line)
-    assert finished(file, {"model": "x"}) == {"q1"} and file.read_text() == line  # ask q2 again
+    assert finished(file, {"model": "x"}) == ({"q1"}, {"q2"}) and file.read_text() == line
+    assert [x.name for x in tmp_path.iterdir()] == ["run.jsonl"]
 
 
 def test_a_server_that_is_gone_stops_the_run():
@@ -160,6 +164,8 @@ def test_a_server_that_is_gone_stops_the_run():
     with pytest.raises(SystemExit, match="3 questions in a row: gone"):
         ask_all([{"id": f"q{n}"} for n in range(12)], lambda _: next(replies), {}, out)
     assert len(out.getvalue().splitlines()) == 6
+    replies = iter([Run({}), Run(None, error="slow"), Run({})])
+    assert ask_all([{"id": "a"}, {"id": "b"}, {"id": "c"}], lambda _: next(replies), {}, out) == 1
 
 
 def test_a_graph_that_is_older_than_its_tables_is_refused(tmp_path):
@@ -221,3 +227,7 @@ def test_the_report_leaves_out_what_the_main_score_leaves_out(scorer):
     against = compare(good, bad[:1], questions, scorer)
     assert (against["questions"], against["difference"]) == (1, 1.0)
     assert compare(good, [], questions, scorer) == {"questions": 0}
+    lost = [x | {"answer": None, "error": "gone"} for x in good[:1]] + good[1:]
+    against = compare(good, lost, questions, scorer)
+    assert against["no reply from the server, counted as not right"] == [0, 1]
+    assert against["right"] == [2, 1]

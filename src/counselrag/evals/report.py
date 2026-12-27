@@ -96,6 +96,9 @@ def compare(a: list[dict], b: list[dict], questions: dict[str, dict], scorer: Sc
     return {
         "questions": len(both),
         "left out, because only one run has them": len(first_ids ^ second_ids),
+        "no reply from the server, counted as not right": [
+            sum(bool(x.get("error")) and x["id"] in both for x in run) for run in (a, b)
+        ],
         "right": [sum(first.values()), sum(second.values())],
         "only one right": [
             sum(first[i] and not second[i] for i in both),

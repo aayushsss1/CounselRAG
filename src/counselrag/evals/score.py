@@ -26,7 +26,9 @@ OVERRULED = ("overruled", "overruled_in_part")
 _SAME = ("name", "name, parties swapped", "similar name", "citation and name")  # both parties
 _SERIES = {"us": "U.S.", "sct": "S. Ct.", "led": "L. Ed.", "led2d": "L. Ed. 2d"}
 _WRITTEN = re.compile(rf"(\d+)({'|'.join(sorted(_SERIES, reverse=True))})(\d+)")
+_NOTHING = re.compile(r"(?:none|null|n/a|not applicable)\b.*|unknown", re.IGNORECASE)
 _VERSUS = re.compile(r"\sv(?:s|ersus)?\.?\s", re.IGNORECASE)
+_OVERRULING = re.compile(r"[,(]?\s*(?:which )?overrul(?:ing|ed)\b", re.IGNORECASE)
 _NEXT = re.compile(r"\s*;\s*|(?:,\s+|\s+and\s+)(?=[^;,]*\sv(?:s|ersus)?\.?\s)", re.IGNORECASE)
 
 
@@ -98,17 +100,19 @@ class Scorer:
         others = [found for found in given if not found & fits]
         if others and (len(others) < len(given) or not set.intersection(*others)):
             return True
-        name = _given(answer, "overruled_by")
+        # "X v. Y, overruling A v. B" names one decision that did it.
+        name = _OVERRULING.split(_given(answer, "overruled_by"))[0]
         if len(_VERSUS.findall(name)) < 2:
             return False
-        parts = [re.sub(r"^(which )?overrul\w+ ", "", x) for x in _NEXT.split(name)]
-        return any(_VERSUS.search(x) and not self._named(x) & fits for x in parts)
+        # Party names have commas and "and" in them too, so a piece counts only if it is a case.
+        found = [self._named(x) for x in _NEXT.split(name) if _VERSUS.search(x)]
+        return any(ids and not ids & fits for ids in found)
 
 
 def _given(answer: dict, field: str) -> str:
     """A field of an answer. Some models write "None" where nothing should be."""
     text = (answer.get(field) or "").strip()
-    return "" if text.lower().strip(".") in ("none", "null", "n/a", "unknown") else text
+    return "" if _NOTHING.fullmatch(text) else text
 
 
 def _citations(answer: dict) -> set[str]:

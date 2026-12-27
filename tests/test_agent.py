@@ -1,5 +1,6 @@
 """The loop, the tools and their limits, with a model that follows a script and a small graph."""
 
+import http.client
 import json
 import urllib.error
 from datetime import date
@@ -210,7 +211,7 @@ def test_a_model_that_fails_is_asked_again_and_then_given_up(monkeypatch):
 
     def fail(request, timeout):
         asked.append(request)
-        raise TimeoutError("too slow")
+        raise http.client.RemoteDisconnected() if len(asked) == 1 else TimeoutError("too slow")
 
     monkeypatch.setattr(Local, "_get", lambda self, path: MODELS)
     waited = []

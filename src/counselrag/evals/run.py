@@ -37,21 +37,24 @@ def read_questions(file: Path, test: bool) -> list[dict]:
     return questions
 
 
-def finished(file: Path, settings: dict) -> set[str]:
-    """The questions that were answered already, with the same settings."""
+def finished(file: Path, settings: dict) -> tuple[set[str], set[str]]:
+    """The questions that were answered already, with the same settings, and those that got no
+    reply. The second are taken out of the file, to be asked again."""
     if not file.exists():
-        return set()
+        return set(), set()
     text = file.read_text("utf-8")
-    if not text.endswith("\n"):  # it was stopped in the middle of a line
-        file.write_text(text[: text.rfind("\n") + 1], "utf-8")
-    records = read_lines(file)
+    whole = text[: text.rfind("\n") + 1]  # it may have been stopped in the middle of a line
+    records = [json.loads(line) for line in whole.split("\n") if line]
     for x in records:
         if changed := [k for k in settings if x["settings"].get(k) != settings[k]]:
             raise SystemExit(f"{file} was made with another {changed[0]}. Move it or use --out.")
     good = [x for x in records if not x.get("error")]
-    if len(good) < len(records):
-        file.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in good), "utf-8")
-    return {x["id"] for x in good}
+    if whole != text or len(good) < len(records):
+        new = file.with_suffix(".new")  # a crash while writing must not lose the answers
+        new.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in good), "utf-8")
+        new.replace(file)
+    done = {x["id"] for x in good}
+    return done, {x["id"] for x in records} - done
 
 
 def _hash(*parts: bytes | str) -> str:
@@ -69,7 +72,11 @@ def fingerprints(data: Path, questions: Path, condition: str, embedder: str) -> 
     """What an answer depends on besides the model: the code with all its words, the questions
     and the data."""
     package = Path(__file__).parents[1]
-    code = [f for x in ("agent", "graph", "retrieve") for f in sorted((package / x).glob("*.py"))]
+    code = [
+        f
+        for x in ("agent", "graph", "ingest", "retrieve")
+        for f in sorted((package / x).glob("*.py"))
+    ]
     code.append(package / "evals" / "questions.py")
     found = {
         "code": _hash(*(x.read_bytes() for x in code)),
@@ -92,8 +99,9 @@ def up_to_date(folder: Path) -> Path:
     return file
 
 
-def ask_all(questions: list[dict], ask, settings: dict, out) -> None:
-    failures = 0
+def ask_all(questions: list[dict], ask, settings: dict, out) -> int:
+    """Returns how many questions got no reply."""
+    failures = without = 0
     for question in questions:
         run = ask(question)
         record = {"id": question["id"], "settings": settings, **asdict(run)}
@@ -101,8 +109,10 @@ def ask_all(questions: list[dict], ask, settings: dict, out) -> None:
         out.flush()
         print(f"{question['id']}: {run.calls} calls{run.error and ', no reply'}", flush=True)
         failures = failures + 1 if run.error else 0
+        without += bool(run.error)
         if failures == _FAILURES:
             raise SystemExit(f"No reply to {failures} questions in a row: {run.error}")
+    return without
 
 
 def main() -> None:
@@ -132,7 +142,7 @@ def main() -> None:
     folder = args.out or args.data / "runs"
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / f"{args.questions.stem}-{args.condition}{name}.jsonl"
-    done = finished(file, settings)
+    done, failed = finished(file, settings)
 
     graph = search = toolbox = None
     if args.condition != loop.CLOSED:
@@ -153,8 +163,12 @@ def main() -> None:
         return loop.answer(text, INSTRUCTIONS, args.condition, model, toolbox, schema)
 
     with file.open("a", encoding="utf-8") as out:
-        ask_all([q for q in questions if q["id"] not in done], ask, settings, out)
+        left = [q for q in questions if q["id"] not in done]
+        left.sort(key=lambda q: q["id"] in failed)  # these last, or they could block the others
+        without = ask_all(left, ask, settings, out)
     print(f"{file}: {len(questions)} questions, {len(done)} were there before")
+    if without:
+        print(f"{without} got no reply and count as unanswered. Run this again to ask them again.")
 
 
 if __name__ == "__main__":

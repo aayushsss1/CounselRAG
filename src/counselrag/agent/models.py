@@ -1,6 +1,7 @@
 """Ask a language model for its next step. Every model is used through ``Model``, so all of them
 go through the same loop."""
 
+import http.client
 import json
 import time
 import urllib.error
@@ -95,7 +96,7 @@ class Local:
             try:
                 with urllib.request.urlopen(request, timeout=600) as response:
                     return json.load(response)
-            except (TimeoutError, urllib.error.URLError) as problem:
+            except (OSError, http.client.HTTPException) as problem:
                 if getattr(problem, "code", 500) < 500:
                     raise  # the request is wrong, which is a mistake of this program
                 if not left:
