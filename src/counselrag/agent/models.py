@@ -12,9 +12,14 @@ from typing import Protocol
 
 _URL = "http://localhost:11434/api/"
 _TRIES, _PAUSE = 3, 20  # seconds, because a server that was restarted needs a while
-# How Ollama begins when a model wrote a call that it cannot read. That is a mistake of the model,
-# and it would make the same one again.
-_UNREADABLE = ("expected element type", "XML syntax error")
+# What Ollama 0.40 says when a model wrote a call that it cannot read: the first two for Qwen, the
+# others for Granite. That is a mistake of the model, and it would make the same one again.
+_UNREADABLE = (
+    "expected element type",
+    "XML syntax error",
+    "returned invalid tool call arguments",
+    "output that does not match the expected",
+)
 
 
 class NoReply(Exception):
@@ -132,8 +137,10 @@ def _joined(pieces: Iterable[dict]) -> dict:
     how many tokens there were."""
     text, thinking, calls, end = "", "", [], None
     for piece in pieces:
-        if problem := piece.get("error"):
-            if not problem.startswith(_UNREADABLE):
+        if "error" in piece:
+            problem = piece["error"] or "the server failed without a reason"
+            # Only "EOF" is an empty call of Qwen. A lost connection has more words around it.
+            if problem != "EOF" and not any(x in problem for x in _UNREADABLE):
                 raise ConnectionError(problem)
             end = {"unreadable": True}
             break

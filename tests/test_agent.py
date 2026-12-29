@@ -272,11 +272,22 @@ def test_a_call_that_cannot_be_read_does_not_take_the_others_with_it(monkeypatch
     assert len(reply.message["tool_calls"]) == 1 and not waited
 
 
-def test_a_first_call_that_cannot_be_read(monkeypatch):
+@pytest.mark.parametrize(
+    "error",
+    [
+        BAD["error"],
+        "XML syntax error on line 6: unexpected EOF",
+        "EOF",  # an empty call, or one without any tags
+        'llama-server returned invalid tool call arguments for "find_case": unexpected end',
+        "The model produced output that does not match the expected Granite format",
+    ],
+)
+def test_a_first_call_that_cannot_be_read(monkeypatch, error):
     """Then nothing was sent yet, and the server can still answer with an error code."""
 
     def refuse(request, timeout):
-        raise urllib.error.HTTPError("", 500, "Internal Server Error", {}, streamed(BAD))
+        said = streamed({"error": error})
+        raise urllib.error.HTTPError("", 500, "Internal Server Error", {}, said)
 
     model, waited = small(monkeypatch, refuse)
     reply = model.reply([], [{"name": "find_case"}])
@@ -285,7 +296,12 @@ def test_a_first_call_that_cannot_be_read(monkeypatch):
 
 @pytest.mark.parametrize(
     ("pieces", "says"),
-    [([piece("find_case"), {"error": "model runner has stopped"}], "stopped"), ([piece()], "end")],
+    [
+        ([piece("find_case"), {"error": "model runner has stopped"}], "stopped"),
+        ([piece("find_case"), {"error": 'Post "http://127.0.0.1:1/completion": EOF'}], "Post"),
+        ([piece("find_case"), {"error": ""}], "without a reason"),
+        ([piece()], "end"),
+    ],
 )
 def test_a_server_that_fails_in_the_middle_is_asked_again(monkeypatch, pieces, says):
     model, waited = small(monkeypatch, lambda request, timeout: streamed(*pieces))
