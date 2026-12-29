@@ -474,12 +474,55 @@ Every model gets these definitions in the same words. They are fixed and publish
 - **Small candidates:** Granite 4.2 3B and 8B, Qwen3-4B and Qwen3.5 4B, all Apache-2.0. **One is named as the primary model before registration**, chosen on development questions. A second is exploratory.
 - **Frontier:** Claude Opus 5.6, with the effort level reported and a small effort sweep on development questions.
 - **Reading model for the graph:** Qwen3.5 4B also finds what "it" and "they" refer to when the graph is built (see "Finding overruling links"). Every system that uses the graph gets the same links.
+- **Fine-tuned:** the small model after training on this task, and a ready-made legal model. See [Fine-tuned models](#fine-tuned-models).
 - **Historical baseline:** the original fine-tuned Gemma 2B, on development questions only.
 - **Tuning effort:** each model and each main condition (`text` and `graph`) gets the same number of rounds of prompt adjustment on development questions, and the rounds are logged. A change made because of one condition's mistakes applies to all.
 
-**Training data never contains Claude output.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. If fine-tuning happens, correct tool paths come from running queries on the graph, and any reasoning text comes from an openly licensed model. Training examples cover every condition equally, so tuning does not favour the graph, and H1 is also reported for the untuned model.
+**No text by Claude is a training target.** Anthropic's [usage policy](https://www.anthropic.com/legal/aup) prohibits using outputs to train a model without prior authorization. How the training examples are made instead is described under [Fine-tuned models](#fine-tuned-models).
 
 **Claude does not write test questions**, because it is one of the systems being tested. Questions come from templates. Where a question describes a case without naming it, the description was written by a judge.
+
+### Fine-tuned models
+
+There are two ways to make a small model better at law: give it better tools, or train it. This part compares them. It is exploratory. H1 is tested with the untuned model only.
+
+| | Text search | Full graph |
+|---|---|---|
+| **Small model, untuned** | H1 baseline | H1 system |
+| **Same model, fine-tuned by us** | Does this training help as much as the graph? | Do training and the graph add up? |
+
+The four systems are compared once, on the overruling set in the registered test run. The trained model is chosen and fixed by hash before registration. Scores on the development groups kept for checking are only used to choose it, because about 85 questions are too few to tell four systems apart. If checkpoint 1 fails, the graph contains the official table, so the graph column is only an upper bound here too, and the text column can still be read.
+
+**A ready-made legal model** runs beside them: [Saul-7B-Instruct](https://huggingface.co/Equall/Saul-7B-Instruct-v1) (MIT), a Mistral 7B that was trained further on legal text ([paper](https://arxiv.org/abs/2403.03883)). It was not trained to call tools, so it gets the closed-book and single-shot conditions. It is a point of reference only. It also differs from our model in its base model, size and age, so its score does not show the effect of legal training alone. Its training data includes U.S. court opinions, so its closed-book score can be partly memory.
+
+**Which model we train.** Training runs on the laptop, so it costs nothing. That rules out Qwen3.5 4B for now: training it with Apple's `mlx-lm` is [reported](https://github.com/ml-explore/mlx-lm/issues/1206) to run out of memory on the same kind of Mac, while Qwen3-4B trained in about 8 GB there. So the candidates are Qwen3-4B and Granite 4.2 3B. If one of them, untuned, comes within 5 points of the best candidate, it also becomes the primary model, so that the whole study rests on one model. If both do, the higher score wins.
+
+- The score is the mean of `text` and `graph` on the development overruling questions, after every candidate had its rounds of prompt adjustment. It is never the difference between the two, because that would pick the model on which H1 looks best. Five points is a preference: so few questions cannot show such a difference reliably.
+- The primary model, the prompts and the tools are fixed before any training starts.
+- If neither comes that close, the fine-tuned model is compared with its own untuned version. That is then a separate pair of runs, and not H1.
+
+**Training examples:**
+
+- They come from development groups only. There are about 60 groups with about 90 overruled decisions. Half of the groups are used for training, and the other half only to choose between the training runs.
+- Nothing in an example names or comes from a decision on the held-out list or in the checking half. That holds for passages, overruling records and case lists alike. Such entries are taken out without a placeholder.
+- So few cases would be learned by heart. Most examples are therefore renamed copies, in which parties, citations and years are replaced by invented ones, in the question and in everything that the tools return. That teaches the model to read and copy, and not to remember. None of the invented names is used in the renamed copy of the test. For the fine-tuned model that test says less about memory, because it was trained on such copies.
+- Half of the examples are decisions that still stand, as in the test, with later passages that only cite, limit or distinguish them.
+- Half use text search and half the full graph, with the same cases in both. The other conditions are not trained.
+- What the model learns to write is made by a program, and no text by a language model is a training target, by Claude or any other:
+
+  | Part | Overruled | Still stands |
+  |---|---|---|
+  | Tool calls | From the words of the question: name and citation, or the description and the year | The same |
+  | Label | The official table. Cases where our key corrects the table are left out | Our controls, see below |
+  | Explanation | The sentence of the opinion that settles the question | One fixed sentence that the owner writes |
+
+- An overruled example is kept only if its tools returned the sentence that settles it. Otherwise the model would learn to state what it has not read. A case that drops out in one condition drops out in the other too, together with its control, and the numbers are reported. No example may be cut to fit, because the answer stands at its end.
+
+**Open: labels of decisions that still stand.** The official table has no entries for these, and it is incomplete, so "not in the table" is not enough (see [The answer key](#the-answer-key)). Our controls were checked, but the readers were Claude models. Their readings would only decide which decisions are used, and none of their words would be trained on. Before training starts, the owner either accepts that or confirms the roughly 40 decisions personally.
+
+**Rules.** Training uses LoRA, which leaves the model as it is and trains a small addition. At most three training runs are tried and all are reported. The untuned and the fine-tuned model are converted and compressed in the same way, because that alone can change the answers. If the trained model is the primary model, H1 uses that same converted untuned file, and it is made before the prompt rounds.
+
+**What the result can show.** The program that writes the training examples may be better at one condition than at the other. If training helps `text` and `graph` by different amounts, that is therefore no proof about the graph. If it helps little, that shows only that this small training did not.
 
 ## Benchmark
 
@@ -611,7 +654,7 @@ The thresholds are judgement calls, set now. Decisions use the point estimate, a
 |---|---|---|---|---|
 | **1** | Can overruling links be extracted from text? | About 90 development cases (recall interval about ±9 points) | Recall at least 0.80. Precision at least 0.90, measured on development overruling decisions plus a fixed random sample of 1,000 other decisions, drawn from outside the test groups when the questions are written. Links missing from the key are judged by reading the passage. Recall is also reported without the 40 cases that shaped the search wording. | Publish the extraction study as the main result, and do not test H1, because the fallback graph contains the answers. The model comparison then runs only as a labelled upper bound |
 | **2** | Is the frontier run affordable? | A 20-question pilot | The projected total fits the budget and the owner approves it | Shrink the frontier subset or drop conditions |
-| **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Fine-tune or change the model before adding graph features |
+| **3** | Can the small model use correct evidence? | About 170 development items (interval about ±8 to ±10 points) | Within 15 points of the frontier model when both get gold evidence | Change the model before adding graph features. The fine-tuned one cannot stand in, because H1 uses the untuned model |
 
 **Checkpoint 1 will probably fail on recall.** On development cases it is 0.60 so far (see "Finding overruling links"). The fallback is a real plan and still a useful result.
 
@@ -673,7 +716,7 @@ Each step is one pull request, reviewed separately for engineering and, where it
 8. First public demo: "Check a brief", in the browser.
 9. Text retrieval, `search_passages`, agent loop, renamed copy and benchmark harness.
 10. Choice of small model and cost pilot. **Checkpoints 2 and 3.**
-11. Fine-tuning, only if checkpoint 3 or development results call for it.
+11. Fine-tuned small model and ready-made legal model (see [Fine-tuned models](#fine-tuned-models)).
 12. Registration, then the one test run.
 13. Full demo, results, dataset card and poster.
 
@@ -696,6 +739,7 @@ Changes and slips since version 3, as rule 6 above asks.
 - **2026-12-26, change of the instructions.** `answer-2` was written after looking only at the mistakes of the `graph` condition. To make up for it, `text` got a round of its own, `answer-3`. See the choices under [Tools](#tools).
 - **2026-12-26, change.** A list of decisions that was printed to check the lookup named one test case. It said nothing about overruling, but the case moves to development when the key is sealed. The script that checks such texts now stops the command instead of only reporting.
 - **2026-12-26, correction.** A placeholder that hides test cases from the author had also reached the models, and made them doubt correct records. It cost `graph` at most 1 of 40 answers in the first trial and 5 of 80 in the second. The records were also reworded, which helps only `list` and `graph`, so `text` gets a round for its search output. See the choices under [Tools](#tools). `answer-4` was written after reading the mistakes of both conditions.
+- **2026-12-26, change of the plan.** Fine-tuning was a fallback in case checkpoint 3 failed. At the owner's request it is now a planned, exploratory part of the comparison, together with a ready-made legal model. H1 and its test are unchanged, but whether a model can be trained on the laptop now has a say in which one is the primary model. An independent review found gaps in the first version of the training recipe, which are closed or marked as open.
 - **2026-12-29, correction.** A tool call that Ollama could not read was treated as a failure of the server, so `text` with Qwen3.5 4B stopped after 6 of 88 questions in the third trial. It now counts as a mistake of the model, as this document says for all other calls. The finished runs had no such error, so they stay as they are.
 
 ## Licence, budget and review
