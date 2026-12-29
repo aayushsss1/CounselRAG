@@ -6,12 +6,15 @@ import json
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
 _URL = "http://localhost:11434/api/"
 _TRIES, _PAUSE = 3, 20  # seconds, because a server that was restarted needs a while
+# How Ollama begins when a model wrote a call that it cannot read. That is a mistake of the model,
+# and it would make the same one again.
+_UNREADABLE = ("expected element type", "XML syntax error")
 
 
 class NoReply(Exception):
@@ -20,7 +23,7 @@ class NoReply(Exception):
 
 @dataclass(frozen=True)
 class Call:
-    name: str
+    name: str  # empty if the call could not be read
     arguments: dict
 
 
@@ -80,7 +83,8 @@ class Local:
             raise NoReply(f"{used} tokens do not fit into the window")
         return Reply(
             message.get("content", ""),
-            [_call(x["function"]) for x in message.get("tool_calls") or []],
+            [_call(x["function"]) for x in message.get("tool_calls") or []]
+            + [Call("", {})] * answer.get("unreadable", False),
             message.get("thinking", ""),
             answer.get("prompt_eval_count", 0),
             answer.get("eval_count", 0),
@@ -90,12 +94,12 @@ class Local:
         )
 
     def _post(self, body: dict) -> dict:
-        data = json.dumps(body | {"stream": False, "keep_alive": "10m"}).encode()
+        # In pieces, because one call that Ollama cannot read makes it throw away a whole reply.
+        data = json.dumps(body | {"stream": True, "keep_alive": "10m"}).encode()
         request = urllib.request.Request(_URL + "chat", data, {"Content-Type": "application/json"})
         for left in reversed(range(_TRIES)):
             try:
-                with urllib.request.urlopen(request, timeout=600) as response:
-                    return json.load(response)
+                return _joined(_pieces(request))
             except (OSError, http.client.HTTPException) as problem:
                 if getattr(problem, "code", 500) < 500:
                     raise  # the request is wrong, which is a mistake of this program
@@ -107,6 +111,44 @@ class Local:
     def _get(self, path: str) -> dict:
         with urllib.request.urlopen(_URL + path, timeout=60) as response:
             return json.load(response)
+
+
+def _pieces(request: urllib.request.Request) -> Iterator[dict]:
+    try:
+        with urllib.request.urlopen(request, timeout=600) as response:
+            for line in response:
+                yield json.loads(line)
+    except urllib.error.HTTPError as problem:
+        if problem.code < 500:
+            raise
+        try:  # before the first piece an error has a code, and after it only these words
+            yield {"error": json.loads(problem.read())["error"]}
+        except (ValueError, KeyError, TypeError):
+            yield {"error": str(problem)}
+
+
+def _joined(pieces: Iterable[dict]) -> dict:
+    """One reply from its pieces. After a call that cannot be read nothing more comes, also not
+    how many tokens there were."""
+    text, thinking, calls, end = "", "", [], None
+    for piece in pieces:
+        if problem := piece.get("error"):
+            if not problem.startswith(_UNREADABLE):
+                raise ConnectionError(problem)
+            end = {"unreadable": True}
+            break
+        message = piece["message"]
+        text += message.get("content") or ""
+        thinking += message.get("thinking") or ""
+        calls += message.get("tool_calls") or []
+        if piece.get("done"):
+            end = piece
+    if end is None:
+        raise ConnectionError("the reply did not come to its end")
+    whole = {"role": "assistant", "content": text}
+    whole |= {"thinking": thinking} if thinking else {}
+    whole |= {"tool_calls": calls} if calls else {}
+    return end | {"message": whole}
 
 
 def _call(function: dict) -> Call:

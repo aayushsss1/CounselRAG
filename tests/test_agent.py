@@ -1,6 +1,7 @@
 """The loop, the tools and their limits, with a model that follows a script and a small graph."""
 
 import http.client
+import io
 import json
 import urllib.error
 from datetime import date
@@ -220,6 +221,83 @@ def test_the_local_model_does_not_think_before_its_final_answer(monkeypatch):
     assert model.settings["digest"] == "0123456789ab"
     with pytest.raises(NoReply, match="do not fit into the window"):
         Local("small", window=12).reply([])
+
+
+def streamed(*pieces):
+    """What Ollama sends: a line of JSON for every piece of a reply."""
+    return io.BytesIO(b"".join(json.dumps(x).encode() + b"\n" for x in pieces))
+
+
+def piece(name=None, **message):
+    if name:
+        message["tool_calls"] = [{"id": "1", "function": {"name": name, "arguments": {"a": 1}}}]
+    return {"message": {"role": "assistant", "content": "", **message}, "done": False}
+
+
+END = piece() | {"done": True, "done_reason": "stop", "prompt_eval_count": 5, "eval_count": 7}
+BAD = {"error": "expected element type <function> but have <parameter>"}
+
+
+def small(monkeypatch, open_url):
+    """A local model whose server answers with ``open_url``, and the pauses that it made."""
+    waited = []
+    monkeypatch.setattr(Local, "_get", lambda self, path: MODELS)
+    monkeypatch.setattr("time.sleep", waited.append)
+    monkeypatch.setattr("urllib.request.urlopen", open_url)
+    return Local("small"), waited
+
+
+def test_a_reply_is_put_together_from_its_pieces(monkeypatch):
+    pieces = [
+        piece(thinking="H"),
+        piece(thinking="m."),
+        piece(content="I "),
+        piece(content="look."),
+    ]
+    sent = streamed(*pieces, piece("find_case"), piece("search_passages"), END)
+    model, _ = small(monkeypatch, lambda request, timeout: sent)
+    reply = model.reply([], [{"name": "find_case"}])
+    assert (reply.text, reply.thinking) == ("I look.", "Hm.")
+    assert reply.calls == [Call("find_case", {"a": 1}), Call("search_passages", {"a": 1})]
+    assert (reply.read, reply.written, reply.cut_off) == (5, 7, False)
+    assert reply.message["role"] == "assistant" and reply.message["content"] == "I look."
+    assert len(reply.message["tool_calls"]) == 2
+
+
+def test_a_call_that_cannot_be_read_does_not_take_the_others_with_it(monkeypatch):
+    sent = streamed(piece("find_case"), BAD)
+    model, waited = small(monkeypatch, lambda request, timeout: sent)
+    reply = model.reply([], [{"name": "find_case"}])
+    assert reply.calls == [Call("find_case", {"a": 1}), Call("", {})]
+    assert len(reply.message["tool_calls"]) == 1 and not waited
+
+
+def test_a_first_call_that_cannot_be_read(monkeypatch):
+    """Then nothing was sent yet, and the server can still answer with an error code."""
+
+    def refuse(request, timeout):
+        raise urllib.error.HTTPError("", 500, "Internal Server Error", {}, streamed(BAD))
+
+    model, waited = small(monkeypatch, refuse)
+    reply = model.reply([], [{"name": "find_case"}])
+    assert reply.calls == [Call("", {})] and "tool_calls" not in reply.message and not waited
+
+
+@pytest.mark.parametrize(
+    ("pieces", "says"),
+    [([piece("find_case"), {"error": "model runner has stopped"}], "stopped"), ([piece()], "end")],
+)
+def test_a_server_that_fails_in_the_middle_is_asked_again(monkeypatch, pieces, says):
+    model, waited = small(monkeypatch, lambda request, timeout: streamed(*pieces))
+    with pytest.raises(NoReply, match=says):
+        model.reply([])
+    assert len(waited) == 2
+
+
+def test_a_call_that_cannot_be_read_counts_and_is_explained(graph):
+    run = ask(Script([("find_case", {"names_or_citations": ["763 U.S. 537"]}), ("", {})]), graph)
+    assert run.calls == 2 and run.answer == ANSWER
+    assert "could not be read" in run.steps[1]["found"]
 
 
 def test_a_model_that_fails_is_asked_again_and_then_given_up(monkeypatch):

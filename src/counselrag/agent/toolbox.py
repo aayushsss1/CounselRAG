@@ -129,6 +129,10 @@ class Toolbox:
         if read.calls >= CALLS:
             return _error("No tool calls are left. Answer with what you have.")
         read.calls += 1
+        if not name:
+            return _error(
+                "This call could not be read. Begin every call with the name of its tool."
+            )
         if name not in self._names:
             return _error(f"There is no tool {name!r}. The tools are {', '.join(self._names)}.")
         try:
